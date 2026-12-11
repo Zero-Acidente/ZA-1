@@ -1,0 +1,1522 @@
+<title>Central de Inspeção Zero Acidente</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Public+Sans:wght@400;500;600&family=Rubik:wght@500;600;700&display=swap">
+<style>
+/* Layout concept: sala de controle. Faixa de status fixa no topo, abas por tarefa
+   (operar, testar, preencher PET, entender a arquitetura), grade de 12 colunas. */
+:root{
+  --bg:#0A1A2C; --surface:#0F2339; --raised:#15304D; --line:#244462;
+  --fg:#E7EFF8; --muted:#92A9C2; --accent:#F7941D; --accent-ink:#1B1100; --accent-text:#F7B25A;
+  --info:#5BB0F0; --good:#3FD99A; --warn:#F6C445; --crit:#FF6B6B;
+  --screen:#03100A; --shadow:0 8px 24px rgba(0,0,0,.28);
+  --f-display:'Rubik',system-ui,sans-serif; --f-body:'Public Sans',system-ui,sans-serif; --f-mono:'JetBrains Mono',ui-monospace,monospace;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){
+    --bg:#EBF0F5; --surface:#FFFFFF; --raised:#F2F5F9; --line:#D1DBE6;
+    --fg:#13243A; --muted:#566B82; --accent-text:#9A5200;
+    --info:#0B5FA5; --good:#0A7A50; --warn:#8A6100; --crit:#C42B2B;
+    --shadow:0 6px 18px rgba(19,36,58,.08); color-scheme:light;
+  }
+}
+:root[data-theme="light"]{
+  --bg:#EBF0F5; --surface:#FFFFFF; --raised:#F2F5F9; --line:#D1DBE6;
+  --fg:#13243A; --muted:#566B82; --accent-text:#9A5200;
+  --info:#0B5FA5; --good:#0A7A50; --warn:#8A6100; --crit:#C42B2B;
+  --shadow:0 6px 18px rgba(19,36,58,.08); color-scheme:light;
+}
+:root{color-scheme:dark}
+:root[data-theme="light"]{color-scheme:light}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){color-scheme:light}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 var(--f-body);
+  padding-block:0;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1480px;margin:0 auto}
+h1,h2,h3{font-family:var(--f-display);margin:0;text-wrap:balance}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mono{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.muted{color:var(--muted)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* top bar */
+.sim{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;padding:6px 0;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
+.sim b{color:var(--accent-text);font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.top{display:flex;flex-wrap:wrap;gap:16px 24px;align-items:center;justify-content:space-between;padding:16px 0}
+.brand{display:flex;gap:14px;align-items:center;min-width:0}
+.mark{width:44px;height:44px;border-radius:12px;background:var(--accent);display:grid;place-items:center;flex:none}
+.brand h1{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.brand p{margin:0;font-size:12px;color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.chip{display:inline-flex;gap:8px;align-items:center;padding:6px 12px;border:1px solid var(--line);background:var(--surface);border-radius:8px;font-size:12px;white-space:nowrap}
+.chip b{font-family:var(--f-mono);font-weight:500;font-size:13px}
+.chip[hidden]{display:none}
+a{color:var(--info)}
+.verdict.off{--c:var(--muted)}
+#pwr[aria-pressed="true"]{border-color:var(--good);color:var(--good)}
+#pwr[aria-pressed="false"]{border-color:var(--crit);color:var(--crit)}
+.src{font-size:12px;color:var(--muted)}
+.list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:8px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
+.dot.good{background:var(--good)}.dot.warn{background:var(--warn)}.dot.crit{background:var(--crit);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.35}}
+.iconbtn{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:6px 12px;font-size:12px}
+.iconbtn[aria-pressed="true"]{border-color:var(--accent);color:var(--accent-text)}
+
+nav.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);overflow-x:auto;position:sticky;top:env(safe-area-inset-top,0px);background:var(--bg);z-index:5}
+nav.tabs button{border:0;background:none;padding:12px 18px;font-weight:500;color:var(--muted);border-bottom:3px solid transparent;white-space:nowrap}
+nav.tabs button[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--accent)}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:10}
+main{padding:20px 0 56px}
+.tab[hidden]{display:none}
+
+/* grid + cards */
+.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px}
+.c3{grid-column:span 3}.c4{grid-column:span 4}.c5{grid-column:span 5}.c6{grid-column:span 6}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:1/-1}
+@media (max-width:1100px){.c3,.c4,.c5,.c6,.c7,.c8{grid-column:1/-1}}
+@media (min-width:700px) and (max-width:1100px){.c3,.c4{grid-column:span 6}}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.card>header{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap}
+.card h2{font-size:12px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.card h3{font-size:16px;font-weight:600}
+.pill{--c:var(--muted);display:inline-flex;gap:6px;align-items:center;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;color:var(--c);border:1px solid color-mix(in srgb,var(--c) 45%,transparent);background:color-mix(in srgb,var(--c) 14%,transparent);white-space:nowrap}
+.pill.good{--c:var(--good)}.pill.warn{--c:var(--warn)}.pill.crit{--c:var(--crit)}.pill.info{--c:var(--info)}
+.btn{border:1px solid var(--line);background:var(--raised);border-radius:8px;padding:8px 14px;font-weight:500}
+.btn:hover{border-color:var(--muted)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.btn.danger{background:var(--crit);border-color:var(--crit);color:#fff;font-weight:600}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.btn.sm{padding:4px 10px;font-size:12px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:var(--raised);padding:6px 12px;font-size:13px;color:var(--muted)}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);font-weight:600}
+.seg button+button{border-left:1px solid var(--line)}
+
+/* camera */
+.screen{position:relative;border-radius:10px;overflow:hidden;background:var(--screen);aspect-ratio:16/9;max-width:100%;border:1px solid var(--line)}
+.screen canvas{width:100%;height:100%;display:block}
+
+/* verdict */
+.verdict{display:flex;flex-direction:column;gap:10px;border-radius:12px;padding:16px;border:1px solid color-mix(in srgb,var(--c) 55%,transparent);background:color-mix(in srgb,var(--c) 11%,var(--surface));--c:var(--good)}
+.verdict.warn{--c:var(--warn)}.verdict.crit{--c:var(--crit)}
+.verdict .kicker{font-size:12px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--c)}
+.verdict h3{font-size:24px;line-height:1.15}
+.verdict ul{margin:0;padding-left:18px;color:var(--fg)}
+.verdict li{margin:2px 0}
+.verdict small{color:var(--muted)}
+
+/* gas tiles */
+.gases{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:520px){.gases{grid-template-columns:1fr}}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.tile .lab{display:flex;justify-content:space-between;gap:8px;align-items:baseline;font-size:12px;color:var(--muted)}
+.tile .val{font-family:var(--f-mono);font-size:36px;font-weight:500;line-height:1;font-variant-numeric:tabular-nums}
+.tile .val small{font-size:14px;color:var(--muted);margin-left:4px}
+.tile.off .val{color:var(--muted)}
+.tile.dim .val{opacity:.4}
+.bar{position:relative;height:8px;border-radius:4px;background:var(--raised);overflow:visible}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--good)}
+.bar i.warn{background:var(--warn)}.bar i.crit{background:var(--crit)}
+.bar u{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--fg);opacity:.8}
+.tile .foot{font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:8px}
+
+/* controls */
+.pad{display:grid;grid-template-columns:repeat(3,64px);grid-template-rows:repeat(3,64px);gap:8px;justify-content:center}
+.pad button{border:1px solid var(--line);background:var(--raised);border-radius:12px;font-size:22px;touch-action:none;user-select:none;-webkit-user-select:none}
+.pad button:active,.pad button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.pad .mid{background:none;border:1px dashed var(--line);display:grid;place-items:center;font-size:11px;color:var(--muted);border-radius:12px}
+.ctl{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center}
+@media (max-width:520px){.ctl{grid-template-columns:1fr}}
+.rows{display:flex;flex-direction:column;gap:10px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.row label{color:var(--muted);font-size:13px}
+input[type=range]{accent-color:var(--accent);width:100%;max-width:220px}
+input[type=text],input[type=number],select,textarea{background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:7px 10px;min-width:0;width:100%}
+input[type=number]{width:90px}
+.kv{display:grid;grid-template-columns:1fr auto;gap:8px 12px;margin:0}
+.kv dt{color:var(--muted)}.kv dd{margin:0;text-align:right;font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.kv div{display:contents}
+
+/* log */
+.log{list-style:none;margin:0;padding:0;max-height:300px;overflow:auto;display:flex;flex-direction:column;gap:2px;font-size:13px}
+.log li{display:grid;grid-template-columns:62px 10px 1fr;gap:8px;align-items:start;padding:4px 0;border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+.log time{font-family:var(--f-mono);color:var(--muted);font-size:12px}
+.log .dot{margin-top:6px}
+
+/* pre-mission */
+.steps{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none}
+.steps li{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--raised)}
+.steps small{display:block;color:var(--muted)}
+
+/* test lab */
+.scn{display:flex;flex-direction:column;gap:10px}
+.scn p{margin:0;color:var(--muted)}
+.scn .acc{font-size:13px;color:var(--fg);border-top:1px dashed var(--line);padding-top:8px}
+.scn footer{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-top:auto;flex-wrap:wrap}
+.prog{height:4px;background:var(--raised);border-radius:2px;overflow:hidden}
+.prog i{display:block;height:100%;background:var(--accent);width:0}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{text-align:left;font-size:12px;color:var(--muted);font-weight:600;padding:8px;border-bottom:1px solid var(--line);letter-spacing:.05em;text-transform:uppercase}
+.tbl td{padding:8px;border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent);vertical-align:top}
+.scroll{overflow-x:auto}
+.live{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:center}
+.live div{display:flex;flex-direction:column}
+.live span{font-size:12px;color:var(--muted)}
+.live b{font-family:var(--f-mono);font-size:20px;font-weight:500}
+
+/* PET */
+.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media (max-width:700px){.form{grid-template-columns:1fr}}
+.field{display:flex;flex-direction:column;gap:4px}
+.field label{font-size:12px;color:var(--muted)}
+.proc{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+.paper{font-family:var(--f-mono);font-size:12.5px;white-space:pre-wrap;background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:14px;max-height:520px;overflow:auto}
+
+/* architecture */
+.arch svg{width:100%;height:auto;display:block}
+.arch .box{fill:var(--raised);stroke:var(--line);stroke-width:1.5}
+.arch .box.hl{stroke:var(--accent);stroke-width:2}
+.arch text{fill:var(--fg);font-family:var(--f-body);font-size:14px}
+.arch .t{font-family:var(--f-display);font-weight:600;font-size:15px}
+.arch .m{fill:var(--muted);font-size:12px}
+.arch .ln{stroke:var(--muted);stroke-width:2;fill:none}
+.arch .ln.a{stroke:var(--accent)}
+pre.code{margin:0;background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:14px;overflow:auto;font:12.5px/1.6 var(--f-mono)}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:8px;font-weight:500;z-index:20;box-shadow:var(--shadow)}
+@media (prefers-reduced-motion:reduce){.dot.crit{animation:none}}
+
+/* proposta comercial */
+#tab-proposta input,#tab-proposta select,#tab-proposta textarea{background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:9px 11px;width:100%}
+#tab-proposta textarea{min-height:84px;resize:vertical}
+.hero{padding:28px;border-radius:14px;border:1px solid var(--line);background:linear-gradient(135deg,var(--raised),var(--surface))}
+.hero h2{font-size:clamp(26px,4vw,40px);text-transform:none;letter-spacing:-.02em;color:var(--fg);line-height:1.15;max-width:22ch}
+.hero p{font-size:17px;max-width:62ch;color:var(--muted);margin:12px 0 18px}
+.hero .cta{display:flex;gap:10px;flex-wrap:wrap}
+.btn.big{padding:12px 20px;font-weight:600;font-size:15px}
+.roi-out{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.roi-out div{background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:12px}
+.roi-out b{display:block;font:500 24px var(--f-mono);color:var(--accent-text)}
+.roi-out span{font-size:12px;color:var(--muted)}
+.persona h3{font-size:16px;margin-bottom:6px}.persona p{margin:4px 0;color:var(--muted)}
+details.faq{border-bottom:1px solid var(--line);padding:10px 0}
+details.faq summary{cursor:pointer;font-weight:600}
+details.faq p{margin:8px 0 0;color:var(--muted)}
+.fab{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:15;border-radius:999px;box-shadow:var(--shadow)}
+.steps3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+@media (max-width:700px){.steps3,.roi-out{grid-template-columns:1fr}}
+</style>
+
+<div class="wrap">
+  <div class="sim"><a href="index.html">← Início</a><a href="simulador3d.html">Simulador 3D</a><b>Simulação</b><span>Dados fictícios gerados no navegador. Interface de protótipo; não é instrumento de medição.</span></div>
+
+  <header class="top">
+    <div class="brand">
+      <div class="mark" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none"><rect x="3" y="12" width="22" height="10" rx="5" fill="#1B1100"/><rect x="7" y="7" width="12" height="8" rx="2" fill="#1B1100"/><circle cx="17" cy="11" r="2" fill="#F7941D"/></svg>
+      </div>
+      <div>
+        <h1>Zero Acidente</h1>
+        <p>Central de inspeção robótica · Senac Lapa Tito · Segurança do Trabalho · Turma 77</p>
+      </div>
+    </div>
+    <div class="chips" id="topchips" aria-live="off">
+      <span class="chip"><i class="dot" id="d-link"></i>Enlace <b id="t-link">cabo</b></span>
+      <span class="chip">Bateria <b id="t-bat">100%</b></span>
+      <span class="chip">LIE <b id="t-lel">0,0%</b></span>
+      <span class="chip">CO <b id="t-co">2 ppm</b></span>
+      <span class="chip" id="t-agec" hidden>Último dado há <b id="t-age">0 s</b></span>
+      <span class="chip"><b id="t-clock">--:--:--</b></span>
+      <button class="iconbtn" id="pwr" aria-pressed="true" title="Ligar ou desligar o robô (simulado)">Robô: ligado</button>
+      <button class="iconbtn" id="snd" aria-pressed="false" title="Alarme sonoro">Som: desligado</button>
+      <button class="iconbtn" id="theme" aria-pressed="false" title="Alternar entre modo claro e escuro">Modo escuro</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Seções">
+    <button role="tab" data-tab="proposta" aria-selected="true">Comece aqui</button>
+    <button role="tab" data-tab="operacao" aria-selected="false">Operação</button>
+    <button role="tab" data-tab="testes" aria-selected="false">Laboratório de testes</button>
+    <button role="tab" data-tab="pet" aria-selected="false">PET e relatório</button>
+    <button role="tab" data-tab="apr" aria-selected="false">APR e visita</button>
+    <button role="tab" data-tab="projeto" aria-selected="false">Problema e solução</button>
+    <button role="tab" data-tab="arquitetura" aria-selected="false">Arquitetura do sistema</button>
+  </nav>
+
+  <main>
+    <!-- ================= PROPOSTA ================= -->
+    <section id="tab-proposta" class="tab" role="tabpanel">
+      <div class="grid">
+        <div class="hero c12">
+          <span class="pill warn">Piloto aberto · protótipo em validação</span>
+          <h2 style="margin-top:12px">Ninguém deveria entrar no escuro por nós.</h2>
+          <p>Antes de qualquer pessoa descer ou avançar num espaço confinado, o Zero Acidente vai primeiro: leva câmera e sensores, e traz para quem espera do lado de fora o que precisa para decidir com calma. Por trás de cada entrada existe alguém esperando alguém voltar para casa.</p>
+          <div class="cta"><a class="btn primary big" href="#operacao">Ver o robô em ação</a><a class="btn big" href="#" id="go-lead">Conversar com a nossa equipe</a></div>
+        </div>
+
+        <div class="card c4 persona"><h3>Para quem entra</h3><p><b style="color:var(--fg)">“Será que está seguro?”</b></p><p>Alguém já olhou antes. Você entra sabendo o que o robô encontrou, metro a metro.</p></div>
+        <div class="card c4 persona"><h3>Para o vigia</h3><p><b style="color:var(--fg)">“E se algo acontecer?”</b></p><p>Imagem e gás em tempo real, e retorno automático do robô se o enlace cair. Menos improviso.</p></div>
+        <div class="card c4 persona"><h3>Para quem responde pela equipe</h3><p><b style="color:var(--fg)">“Como provo que fizemos tudo certo?”</b></p><p>As leituras vão para o rascunho da PET e para o relatório da missão, prontos para o supervisor assinar.</p></div>
+
+        <div class="card c7">
+          <header><div><h2>Calcule o que muda na sua operação</h2><p class="muted" style="margin:2px 0 0;font-size:13px">Estimativa com os seus números. Altere à vontade; os valores iniciais são exemplos, não promessas.</p></div></header>
+          <div class="form" id="roi-in">
+            <div class="field"><label>Entradas em espaço confinado por mês</label><input type="number" min="0" data-r="ent" value="20"></div>
+            <div class="field"><label>Pessoas envolvidas na primeira avaliação</label><input type="number" min="0" data-r="pes" value="2"></div>
+            <div class="field"><label>Minutos da avaliação manual, por entrada</label><input type="number" min="0" data-r="min" value="30"></div>
+            <div class="field"><label>Redução de tempo esperada (%)</label><input type="number" min="0" max="100" data-r="red" value="40"></div>
+            <div class="field"><label>Custo da hora da equipe (R$)</label><input type="number" min="0" data-r="hr" value="80"></div>
+            <div class="field"><label>Investimento previsto (R$) <span class="muted">valor de exemplo</span></label><input type="number" min="0" data-r="inv" value="15000"></div>
+          </div>
+        </div>
+        <div class="card c5">
+          <header><h2>Seu resultado estimado</h2></header>
+          <div class="roi-out" id="roi-out" aria-live="polite"></div>
+          <p class="muted" style="font-size:12px;margin:12px 0 0">Não contamos o custo de um acidente, de um afastamento ou de uma vida. Esse número ninguém quer calcular, e é o motivo de tudo isto existir.</p>
+        </div>
+
+        <div class="card c12">
+          <header><h2>Como começamos juntos</h2></header>
+          <div class="steps3">
+            <div><h3>1. Conversa</h3><p class="muted" style="margin:4px 0 0">Ouvimos como são as suas entradas hoje: tipo de espaço, acesso, riscos e o que já funciona bem.</p></div>
+            <div><h3>2. Piloto assistido</h3><p class="muted" style="margin:4px 0 0">O robô acompanha a primeira avaliação ao lado da sua equipe, sem substituir nenhum procedimento.</p></div>
+            <div><h3>3. Balanço honesto</h3><p class="muted" style="margin:4px 0 0">Revisamos juntos o que ajudou e o que precisa melhorar. Só segue adiante se fizer sentido para vocês.</p></div>
+          </div>
+        </div>
+
+        <div class="card c6">
+          <header><h2>Perguntas que merecem resposta franca</h2></header>
+          <details class="faq"><summary>Isso substitui o multigás certificado?</summary><p>Não. O robô apoia a primeira leitura, mas o supervisor confirma O₂ e H₂S com multigás certificado antes da PET. Quem decide é sempre uma pessoa.</p></details>
+          <details class="faq"><summary>O equipamento já é certificado?</summary><p>Ainda não. É um protótipo sem certificação intrinsecamente segura nem calibração acreditada. Por isso propomos um piloto assistido, e não uma venda às cegas.</p></details>
+          <details class="faq"><summary>E se o sinal cair dentro do espaço?</summary><p>O robô opera por rádio ou cabo umbilical e retorna sozinho quando o enlace falha. Você pode validar isso na aba Laboratório de testes.</p></details>
+          <details class="faq"><summary>Minha equipe precisa de treinamento?</summary><p>Sim, e fazemos junto: a operação básica é simples, e o treinamento reforça o papel do vigia e do supervisor de entrada.</p></details>
+          <details class="faq"><summary>Quanto custa?</summary><p>A meta é baixo custo. O valor final depende do piloto e da configuração; use a calculadora ao lado e conversamos com transparência.</p></details>
+        </div>
+
+        <div class="card c6" id="lead">
+          <header><div><h2>Vamos conversar?</h2><p class="muted" style="margin:2px 0 0;font-size:13px">Sem pressa e sem script de vendas. Diga como prefere ser chamado.</p></div></header>
+          <div class="form" id="lead-f">
+            <div class="field"><label>Como podemos te chamar?</label><input id="l-nome" autocomplete="name"></div>
+            <div class="field"><label>Empresa e cargo</label><input id="l-emp" autocomplete="organization-title"></div>
+            <div class="field"><label>Telefone ou e-mail</label><input id="l-ctt" autocomplete="email"></div>
+            <div class="field"><label>Prefere contato por</label><select id="l-via"><option>WhatsApp</option><option>Ligação</option><option>E-mail</option><option>Visita presencial</option></select></div>
+            <div class="field" style="grid-column:1/-1"><label>Melhor dia e horário</label><input id="l-hor" placeholder="Ex.: terças, depois das 14h"></div>
+            <div class="field" style="grid-column:1/-1"><label>O que mais te preocupa hoje nas entradas?</label><textarea id="l-obs"></textarea></div>
+          </div>
+          <div class="row" style="justify-content:flex-start;margin-top:12px"><button class="btn primary big" id="l-send">Copiar mensagem pronta</button><span id="l-link"></span></div>
+          <textarea id="l-out" readonly hidden aria-label="Mensagem pronta para copiar" style="margin-top:10px"></textarea>
+          <p class="muted" style="font-size:12px;margin:10px 0 0" id="l-note">Seus dados ficam só neste navegador. Nada é enviado automaticamente: a mensagem é copiada para você colar onde preferir.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= OPERAÇÃO ================= -->
+    <section id="tab-operacao" class="tab" role="tabpanel" hidden>
+      <div class="grid">
+        <div class="card c7">
+          <header><h2>Câmera do robô</h2><div class="chips"><span class="pill info">ESP32-CAM</span><span class="pill" id="c-env">Acesso vertical</span></div></header>
+          <div class="screen"><canvas id="cam" width="960" height="540" aria-label="Imagem simulada da câmera do robô dentro do espaço confinado"></canvas></div>
+        </div>
+
+        <div class="col c5">
+          <div class="verdict" id="verdict" aria-live="polite"></div>
+          <div class="gases" id="gases"></div>
+          <div class="card" id="decision">
+            <header><h2>Decisão do supervisor</h2>
+              <div class="row" style="gap:8px"><label for="role">Perfil</label>
+                <select id="role" style="width:auto"><option value="operador">Operador</option><option value="vigia">Vigia</option><option value="supervisor">Supervisor de entrada</option></select></div></header>
+            <div class="row" style="justify-content:flex-start"><button class="btn primary" id="dec-ok">Registrar autorização</button><button class="btn" id="dec-no">Registrar negativa</button></div>
+            <p class="muted" id="dec-last" style="margin:10px 0 0;font-size:13px">Só o supervisor de entrada registra a decisão (NR-33, 33.3.3). A autorização fica bloqueada enquanto houver alarme ou atenção.</p>
+          </div>
+        </div>
+
+        <div class="card c7">
+          <header><h2>Leituras nos últimos 60 s</h2><div class="chips"><span class="pill" style="--c:var(--accent-text)">LIE (MQ-2)</span><span class="pill info">CO (MQ-7)</span></div></header>
+          <canvas id="chart" width="900" height="250" style="width:100%;height:auto;display:block" aria-label="Gráfico das leituras de LIE e CO"></canvas>
+        </div>
+
+        <div class="card c5">
+          <header><h2>Comando</h2><div class="chips"><span class="pill" id="c-state">Parado</span></div></header>
+          <div class="ctl">
+            <div class="pad" id="pad">
+              <span></span><button data-d="f" aria-label="Avançar ou descer">▲</button><span></span>
+              <button data-d="l" aria-label="Girar câmera à esquerda">◄</button><span class="mid">câm.</span><button data-d="r" aria-label="Girar câmera à direita">►</button>
+              <span></span><button data-d="b" aria-label="Recuar ou subir">▼</button><span></span>
+            </div>
+            <div class="rows">
+              <div class="row"><label>Enlace</label><div class="seg" id="seg-mode"><button data-v="radio" aria-pressed="false">Rádio</button><button data-v="umbilical" aria-pressed="true">Cabo umbilical</button></div></div>
+              <div class="row"><label>Acesso</label><div class="seg" id="seg-env"><button data-v="vertical" aria-pressed="true">Vertical</button><button data-v="horizontal" aria-pressed="false">Horizontal</button></div></div>
+              <div class="row"><label for="spd">Velocidade <span class="mono" id="spd-v">0,6 m/s</span></label><input type="range" id="spd" min="0.2" max="1.5" step="0.1" value="0.6"></div>
+              <div class="row"><button class="btn" id="b-light" aria-pressed="true">Luz: ligada</button><button class="btn" id="b-ret">Retornar agora</button><button class="btn danger" id="b-stop">Parada de emergência</button><button class="btn" id="b-reset">Reiniciar simulação</button></div>
+            </div>
+          </div>
+          <p class="muted" style="margin:12px 0 0;font-size:12px">Teclado: setas ou W A S D para mover, espaço para parar. Em acesso vertical, ▲ desce e ▼ sobe.</p>
+        </div>
+
+        <div class="card c7">
+          <header><h2>Mapa do percurso</h2><span class="muted" style="font-size:12px">cores = maior leitura registrada em cada metro</span></header>
+          <canvas id="map" width="700" height="250" style="width:100%;height:auto;display:block" aria-label="Mapa do percurso do robô com leituras por metro"></canvas>
+          <div class="chips" style="margin-top:8px"><span class="pill good">sem alarme</span><span class="pill warn">pré-alarme</span><span class="pill crit">alarme</span><span class="pill">não visitado</span></div>
+        </div>
+
+        <div class="card c5">
+          <header><h2>Registro de eventos</h2><button class="btn sm" id="log-clear">Limpar</button></header>
+          <ul class="log" id="log"></ul>
+        </div>
+
+        <div class="card c4">
+          <header><h2>Pré-missão</h2><span class="muted" style="font-size:12px">NBR 16577, 6.2.5 e 6.2.6</span></header>
+          <ul class="steps" id="pre"></ul>
+        </div>
+
+        <div class="card c4">
+          <header><h2>Telemetria</h2></header>
+          <dl class="kv" id="telem"></dl>
+        </div>
+
+        <div class="card c4">
+          <header><h2>Limites de alarme</h2></header>
+          <div class="rows">
+            <div class="row"><label for="thr-lel">LIE (%) <span class="muted">modelo de PET: &lt; 10</span></label><input type="number" id="thr-lel" min="1" max="50" step="1" value="10"></div>
+            <div class="row"><label for="thr-co">CO (ppm) <span class="muted">configurável</span></label><input type="number" id="thr-co" min="5" max="200" step="1" value="39"></div>
+            <div class="row"><label for="thr-w">Água (cm) <span class="muted">proposta</span></label><input type="number" id="thr-w" min="5" max="100" step="1" value="30"></div>
+            <div class="row"><label for="thr-h2s">H₂S (ppm) <span class="muted">fase 2, confirmar</span></label><input type="number" id="thr-h2s" min="1" max="50" step="1" value="8"></div>
+            <div class="row"><label>Multigás completo <span class="muted">fase 2, simulado</span></label><div class="seg" id="seg-p2"><button data-v="1" aria-pressed="false">Ligado</button><button data-v="0" aria-pressed="true">Desligado</button></div></div>
+            <div class="row"><label>Retorno automático</label><div class="seg" id="seg-auto"><button data-v="1" aria-pressed="true">Ligado</button><button data-v="0" aria-pressed="false">Desligado</button></div></div>
+          </div>
+          <p class="muted" style="margin:10px 0 0;font-size:12px">O pré-alarme é metade do limite. O limite de CO deve ser definido pelo responsável técnico; o valor inicial é de referência.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= LABORATÓRIO ================= -->
+    <section id="tab-testes" class="tab" role="tabpanel" hidden>
+      <div class="grid">
+        <div class="card c12">
+          <header>
+            <div><h3>Laboratório de testes</h3><p class="muted" style="margin:2px 0 0">Cenários simulados para validar alarmes e falhas antes de ir a campo, e um roteiro de testes de bancada para o protótipo real.</p></div>
+            <div class="chips">
+              <span class="muted" style="font-size:12px">Velocidade da simulação</span>
+              <div class="seg" id="seg-warp"><button data-v="1" aria-pressed="true">1×</button><button data-v="4" aria-pressed="false">4×</button><button data-v="10" aria-pressed="false">10×</button></div>
+              <button class="btn primary" id="run-all">Executar bateria completa</button>
+              <button class="btn" id="res-reset">Zerar resultados</button>
+            </div>
+          </header>
+          <div class="live" id="lab-live"></div>
+        </div>
+      </div>
+
+      <h2 style="margin:24px 0 12px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)">Cenários simulados</h2>
+      <div class="grid" id="scn-grid"></div>
+
+      <div class="grid" style="margin-top:16px">
+        <div class="card c7">
+          <header><h2>Resultados da simulação</h2><div class="chips" id="res-sum"></div></header>
+          <div class="scroll"><table class="tbl" id="res-tbl"></table></div>
+        </div>
+        <div class="card c5">
+          <header><h2>Registro ao vivo</h2></header>
+          <ul class="log" id="log2"></ul>
+        </div>
+      </div>
+
+      <h2 style="margin:24px 0 12px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)">Testes de bancada com o protótipo real</h2>
+      <div class="card">
+        <header><div class="chips" id="bench-sum"></div><button class="btn sm" id="bench-reset">Limpar roteiro</button></header>
+        <div class="scroll"><table class="tbl" id="bench"></table></div>
+      </div>
+    </section>
+
+    <!-- ================= PET ================= -->
+    <section id="tab-pet" class="tab" role="tabpanel" hidden>
+      <div class="grid">
+        <div class="col c7">
+          <div class="card">
+            <header><h3>Permissão de Entrada e Trabalho (rascunho)</h3><div class="chips"><button class="btn sm" id="pet-sample">Preencher exemplo fictício</button><button class="btn sm" id="pet-clear">Limpar</button></div></header>
+            <p class="muted" style="margin:0 0 12px">Campos do modelo do Anexo II da NR-33. O rascunho organiza as informações; a PET oficial é emitida e assinada pelo supervisor de entrada.</p>
+            <div class="form" id="pet-form"></div>
+          </div>
+          <div class="card">
+            <header><h2>Procedimentos antes da entrada</h2><span class="muted" style="font-size:12px">S = sim · N = não · NA = não se aplica</span></header>
+            <div id="pet-proc"></div>
+          </div>
+          <div class="card">
+            <header><h2>Teste da atmosfera</h2><button class="btn sm primary" id="pet-import">Importar leituras do robô</button></header>
+            <div class="form">
+              <div class="field"><label for="p-o2">Oxigênio (% O₂), medido por multigás certificado</label><input type="number" id="p-o2" step="0.1" placeholder="ex.: 20,9"></div>
+              <div class="field"><label for="p-lel">Inflamáveis (% LIE)</label><input type="number" id="p-lel" step="0.1" placeholder="do robô ou do multigás"></div>
+              <div class="field"><label for="p-co">Monóxido de carbono (ppm)</label><input type="number" id="p-co" step="1" placeholder="do robô ou do multigás"></div>
+              <div class="field"><label for="p-time">Horário do teste</label><input type="text" id="p-time" placeholder="hh:mm"></div>
+            </div>
+            <p class="muted" id="p-note" style="margin:10px 0 0;font-size:12px">Critérios do modelo de PET: O₂ entre 19,5% e 23,0%; inflamáveis abaixo de 10% LIE.</p>
+          </div>
+        </div>
+        <div class="col c5">
+          <div class="verdict" id="pet-verdict" aria-live="polite"></div>
+          <div class="card">
+            <header><h2>Pré-visualização</h2><button class="btn sm" id="pet-copy">Copiar texto</button></header>
+            <div class="paper" id="pet-paper" tabindex="0"></div>
+          </div>
+          <div class="card">
+            <header><h2>Relatório da missão</h2><div class="chips"><button class="btn sm" id="rep-new">Nova missão</button><button class="btn sm" id="rep-copy">Copiar texto</button></div></header>
+            <div class="paper" id="rep-paper" tabindex="0"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= APR E VISITA ================= -->
+    <section id="tab-apr" class="tab" role="tabpanel" hidden>
+      <div class="grid">
+        <div class="card c12">
+          <header><div><h3>APR do robô de inspeção</h3><p class="muted" style="margin:2px 0 0">Análise preliminar de risco do próprio equipamento. Os valores são uma estimativa inicial para a turma discutir e ajustar. Risco = probabilidade × severidade.</p></div><button class="btn sm" id="apr-reset">Restaurar estimativas</button></header>
+          <p class="muted" style="margin:0 0 12px;font-size:12px">Probabilidade: 1 raro · 2 improvável · 3 possível · 4 provável · 5 quase certo. Severidade: 1 leve · 2 moderada · 3 séria · 4 grave · 5 fatal. Níveis: 1–4 baixo · 5–9 moderado · 10–14 alto · 15–25 crítico.</p>
+          <div class="scroll"><table class="tbl" id="apr-tbl"></table></div>
+        </div>
+        <div class="card c12">
+          <header><div><h3>Visita técnica à SABESP</h3><p class="muted" style="margin:2px 0 0">Registre as respostas do levantamento de requisitos. Ficam salvas neste navegador.</p></div><div class="chips" id="vis-sum"></div></header>
+          <div class="form" id="vis-form"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= PROJETO ================= -->
+    <section id="tab-projeto" class="tab" role="tabpanel" hidden>
+      <div class="grid">
+        <div class="card c12">
+          <header><div><h3>A situação-problema</h3><p class="muted" style="margin:2px 0 0">Projeto Integrador · Segurança do Trabalho · Senac Lapa Tito · Turma 77</p></div></header>
+          <p style="font-size:18px;margin:0;max-width:75ch">A primeira avaliação atmosférica de um espaço confinado é o momento de maior vulnerabilidade da equipe. Como diagnosticar a atmosfera sem expor uma pessoa à entrada às cegas?</p>
+        </div>
+
+        <div class="tile c3"><div class="lab"><span>Brasil, 2025</span></div><div class="val">806.011</div><div>acidentes de trabalho, o maior número da série histórica, com 3.644 mortes.</div><div class="src">Estudo do MTE · <a href="https://oimparcial.com.br/brasil/2026/04/brasil-registra-recorde-de-acidentes-de-trabalho-em-2025-aponta-estudo-do-mte/" target="_blank" rel="noopener">O Imparcial</a></div></div>
+        <div class="tile c3"><div class="lab"><span>Silos, 2021 a 2025</span></div><div class="val">394</div><div>mortes em silos de armazenagem (344 acidentes). Soterramento causou 39,4% dos casos e quedas, 18,7%.</div><div class="src">Levantamento do MTE · <a href="https://www.cut.org.br/noticias/acidentes-em-silos-de-armazenagem-matam-mais-de-seis-trabalhadores-por-mes-no-br-9598" target="_blank" rel="noopener">Brasil de Fato / CUT</a></div></div>
+        <div class="tile c3"><div class="lab"><span>Estados Unidos</span></div><div class="val">4 dias</div><div>é o intervalo médio entre mortes em espaços confinados de locais de trabalho.</div><div class="src">Dep. do Trabalho dos EUA · <a href="https://icwgroup.safetynow.com/emphasis-on-confined-space-stats-and-facts/" target="_blank" rel="noopener">Safetynow</a></div></div>
+        <div class="tile c3"><div class="lab"><span>Gases mais frequentes</span></div><div class="val">H₂S e CO</div><div>nas 217 mortes investigadas pelo NIOSH. Sustenta o sensor de CO e a fase 2, com H₂S.</div><div class="src">NIOSH · <a href="https://icwgroup.safetynow.com/emphasis-on-confined-space-stats-and-facts/" target="_blank" rel="noopener">Safetynow</a></div></div>
+
+        <div class="card c12"><p class="muted" style="margin:0"><b style="color:var(--fg)">Limite dos dados.</b> Nas fontes consultadas não encontramos um número nacional consolidado só de espaços confinados. Por isso o grupo usa um recorte brasileiro (silos), o total de acidentes e dados internacionais, e pediu dados internos à SABESP na visita técnica. Os números internacionais vêm de compilação secundária e devem ser conferidos no original do NIOSH.</p></div>
+
+        <div class="card c6">
+          <header><h2>Causas apontadas</h2></header>
+          <ul class="list">
+            <li><b>Atmosfera perigosa não identificada antes da entrada</b>: falta ou excesso de O₂, gases tóxicos e inflamáveis. <span class="src">Livreto da Fundacentro; NR-33, 33.2.2.1</span></li>
+            <li><b>Entrada sem PET, sem teste da atmosfera, sem vigia ou sem treinamento</b>, situações que a NR-33 proíbe. <span class="src">NR-33, 33.7.1</span></li>
+            <li><b>Falta de plano de resgate</b> e socorro improvisado. <span class="src">NR-33, 33.5.20</span></li>
+            <li><b>Soterramento (39,4%) e quedas (18,7%)</b> em silos, além de explosões como a de Palotina (PR), em 2023, com 10 mortes. <span class="src">MTE via Brasil de Fato</span></li>
+            <li><b>Instrumentos inadequados ou sem calibração</b> para medir a atmosfera. <span class="src">NR-33, 33.5.15; NBR 16577, 6.2</span></li>
+          </ul>
+        </div>
+
+        <div class="card c6">
+          <header><h2>Como a solução melhora os indicadores</h2><span class="pill warn">metas propostas</span></header>
+          <div class="scroll"><table class="tbl">
+            <tr><th>Indicador</th><th>Como o robô contribui</th><th>Fonte do dado</th></tr>
+            <tr><td>Entradas sem diagnóstico prévio (meta: 0)</td><td>O robô faz a primeira leitura antes de qualquer pessoa entrar</td><td>Relatório da missão e PET</td></tr>
+            <tr><td>Pessoas expostas no primeiro acesso (meta: 0)</td><td>Vídeo e gases chegam à equipe que fica fora</td><td>PET e registro de entradas</td></tr>
+            <tr><td>Tempo para emitir a PET (reduzir)</td><td>Leituras e imagens já organizadas no rascunho da PET</td><td>Horários da PET</td></tr>
+            <tr><td>Alarmes detectados antes da entrada</td><td>Registro de cada alarme por metro percorrido</td><td>Relatório da missão</td></tr>
+            <tr><td>Acidentes e mortes em espaços confinados</td><td>Efeito de longo prazo, a medir com a SABESP</td><td>CAT e dados internos [a levantar]</td></tr>
+          </table></div>
+        </div>
+
+        <div class="card c12">
+          <header><div><h2>Soluções semelhantes no mercado</h2><p class="muted" style="margin:2px 0 0;font-size:13px">E por que o Zero Acidente é diferente: foca na primeira avaliação, junta imagem, gás e enlace para acesso vertical e horizontal, e alimenta o rascunho da PET. A meta é baixo custo.</p></div></header>
+          <div class="scroll"><table class="tbl">
+            <tr><th>Solução</th><th>O que é</th><th>Gás</th><th>Limite para o nosso caso</th><th>Fonte</th></tr>
+            <tr><td><b>Flyability Elios 3</b></td><td>Drone com proteção contra colisões, para inspeção de espaços confinados (óleo e gás, esgoto, energia, mineração)</td><td>Sensor opcional de gases inflamáveis (mais de 14 gases, resolução de 0,1% do LIE)</td><td>A fabricante diz que o sensor não torna o drone ATEX e complementa as medidas existentes. Preço não divulgado nas fontes consultadas</td><td><a href="https://www.commercialuavnews.com/flyability-launches-new-flammable-gas-sensor-for-real-time-warnings-for-elios-3-drone" target="_blank" rel="noopener">Commercial UAV News</a></td></tr>
+            <tr><td><b>Envirosight ROVVER X</b></td><td>Robô de esteira para tubulações de esgoto, câmera 1080p, cabo de 300 m, laser e inclinômetro</td><td>A página consultada não cita sensor de gás</td><td>Voltado a defeitos e declividade de tubulações, não à atmosfera. Preço sob consulta</td><td><a href="https://www.atecorp.com/products/envirosight/rovver-x" target="_blank" rel="noopener">ATEC</a></td></tr>
+            <tr><td><b>Multigás com sonda e bomba</b></td><td>Prática atual: detector baixa uma linha de amostragem para medir sem entrar</td><td>O₂, LIE, CO e H₂S, conforme a configuração</td><td>Não mostra imagem do interior; a ponta da linha não pode tocar líquidos nem partículas</td><td>NBR 16577, 6.2.1.3 e 6.2.3</td></tr>
+            <tr><td><b>Zero Acidente (este projeto)</b></td><td>Veículo não tripulado com câmera, LIE e CO, rádio ou cabo umbilical, e painel integrado à PET</td><td>MQ-2 (LIE) e MQ-7 (CO); O₂ e H₂S na fase 2</td><td>Sem certificação intrinsecamente segura nem calibração acreditada; ver quadro de aderência</td><td>Documento do projeto</td></tr>
+          </table></div>
+        </div>
+
+        <div class="card c6">
+          <header><h2>Como a solução será apresentada</h2></header>
+          <ul class="list">
+            <li><b>Apresentação de slides</b> com problema, solução, comparação com o mercado e plano de ação.</li>
+            <li><b>Painel de controle simulado</b> (esta página), com demonstração dos cenários de teste ao vivo.</li>
+            <li><b>Protótipo do robô</b>, com fotos e vídeo curto do funcionamento [a incluir].</li>
+            <li><b>Relatório da visita à SABESP</b>, preenchido na aba "APR e visita".</li>
+            <li><b>Análise crítica e proposta de intervenção</b>, com o quadro de aderência às normas e a APR do robô.</li>
+          </ul>
+          <p class="muted" style="margin:12px 0 0;font-size:13px">Produto esperado no PI: relatório da visita, análise crítica da situação encontrada e proposta de intervenção. Entrega em 25/11/2026.</p>
+        </div>
+
+        <div class="card c6">
+          <header><h2>Plano de ação (5W2H)</h2></header>
+          <div class="scroll"><table class="tbl">
+            <tr><td><b>Who</b> · quem</td><td>Turma 77 [nomes], docente [nome] e equipe de SST da SABESP</td></tr>
+            <tr><td><b>What</b> · o quê</td><td>Robô de inspeção, painel de controle e relatório da visita</td></tr>
+            <tr><td><b>Where</b> · onde</td><td>Senac Lapa Tito (desenvolvimento) e SABESP (visita técnica)</td></tr>
+            <tr><td><b>When</b> · quando</td><td>Entrega em 25/11/2026; visita em [data]</td></tr>
+            <tr><td><b>Why</b> · por quê</td><td>Eliminar a entrada às cegas e reduzir o risco no primeiro acesso</td></tr>
+            <tr><td><b>How</b> · como</td><td>Pesquisa normativa, protótipo, visita, adaptação, testes (simulados e de bancada) e apresentação</td></tr>
+            <tr><td><b>How much</b> · quanto</td><td>[custo do protótipo a levantar]; meta de baixo custo</td></tr>
+          </table></div>
+        </div>
+
+        <div class="card c12">
+          <header><h2>Marcas Formativas Senac no projeto</h2></header>
+          <div class="scroll"><table class="tbl">
+            <tr><th>Marca</th><th>Onde aparece neste projeto</th></tr>
+            <tr><td>Domínio técnico-científico</td><td>Uso da NR-33 e da NBR 16577, PET, limites de O₂ e LIE, hierarquia de controle</td></tr>
+            <tr><td>Visão crítica</td><td>Análise das causas, quadro de aderência com as lacunas e APR do próprio robô</td></tr>
+            <tr><td>Criatividade e atitude empreendedora</td><td>Robô de baixo custo com enlace híbrido e comparação com soluções do mercado</td></tr>
+            <tr><td>Colaboração e comunicação</td><td>Trabalho em equipe da turma 77, visita à SABESP e esta apresentação</td></tr>
+            <tr><td>Atitude sustentável</td><td>Social: menos pessoas expostas. Econômico: custo e agilidade da PET [a quantificar]. Ambiental: descarte de baterias e sensores [a avaliar]</td></tr>
+            <tr><td>Autonomia digital</td><td>Painel web simulado, formulário da visita e IA como apoio [declarar as ferramentas usadas, conforme orientação do docente]</td></tr>
+          </table></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ARQUITETURA ================= -->
+    <section id="tab-arquitetura" class="tab" role="tabpanel" hidden>
+      <div class="grid">
+        <div class="card c12 arch">
+          <header><h3>Como o sistema funciona</h3><div class="chips"><span class="pill good">do documento do projeto</span><span class="pill warn">proposta de evolução</span></div></header>
+          <svg viewBox="0 0 1100 360" role="img" aria-label="Diagrama: o robô com câmera e sensores envia dados por rádio ou cabo umbilical à estação de controle, que apoia o supervisor de entrada e o rascunho da PET">
+            <defs><marker id="ar" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M1 1 L9 5 L1 9 z" fill="var(--muted)"/></marker><marker id="ara" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M1 1 L9 5 L1 9 z" fill="var(--accent)"/></marker></defs>
+            <rect class="box hl" x="20" y="30" width="300" height="300" rx="14"/>
+            <text class="t" x="40" y="62">Robô de inspeção</text>
+            <text class="m" x="40" y="82">dentro do espaço confinado</text>
+            <rect class="box" x="40" y="100" width="260" height="46" rx="8"/><text x="56" y="120">ESP32-CAM</text><text class="m" x="56" y="137">vídeo em tempo real</text>
+            <rect class="box" x="40" y="156" width="260" height="46" rx="8"/><text x="56" y="176">MQ-2 · gases inflamáveis (LIE)</text><text class="m" x="56" y="193">leitura contínua</text>
+            <rect class="box" x="40" y="212" width="260" height="46" rx="8"/><text x="56" y="232">MQ-7 · monóxido de carbono</text><text class="m" x="56" y="249">leitura contínua</text>
+            <rect class="box" x="40" y="268" width="260" height="46" rx="8" stroke-dasharray="5 4"/><text x="56" y="288">Tração, bateria e controle</text><text class="m" x="56" y="305">proposta de projeto mecânico</text>
+
+            <path class="ln a" d="M320 140 H440" marker-end="url(#ara)"/>
+            <path class="ln a" d="M320 220 H440" marker-end="url(#ara)"/>
+            <text class="m" x="330" y="130">Rádio</text><text class="m" x="330" y="240">Cabo umbilical</text>
+            <text class="m" x="330" y="256">+ içamento vertical</text>
+
+            <rect class="box hl" x="440" y="30" width="300" height="300" rx="14"/>
+            <text class="t" x="460" y="62">Estação de controle</text>
+            <text class="m" x="460" y="82">este painel, fora do espaço</text>
+            <rect class="box" x="460" y="100" width="260" height="46" rx="8"/><text x="476" y="120">Vídeo e telemetria</text><text class="m" x="476" y="137">imagem, posição, enlace, bateria</text>
+            <rect class="box" x="460" y="156" width="260" height="46" rx="8"/><text x="476" y="176">Alarmes e semáforo</text><text class="m" x="476" y="193">limites configuráveis</text>
+            <rect class="box" x="460" y="212" width="260" height="46" rx="8"/><text x="476" y="232">Registro do percurso</text><text class="m" x="476" y="249">mapa de leituras por metro</text>
+            <rect class="box" x="460" y="268" width="260" height="46" rx="8"/><text x="476" y="288">Rascunho da PET</text><text class="m" x="476" y="305">campos do Anexo II da NR-33</text>
+
+            <path class="ln" d="M740 180 H800" marker-end="url(#ar)"/>
+            <rect class="box" x="800" y="30" width="280" height="300" rx="14"/>
+            <text class="t" x="820" y="62">Equipe</text>
+            <text class="m" x="820" y="82">decisão sempre humana</text>
+            <rect class="box" x="820" y="100" width="240" height="58" rx="8"/><text x="836" y="123">Supervisor de entrada</text><text class="m" x="836" y="143">emite e assina a PET</text>
+            <rect class="box" x="820" y="170" width="240" height="58" rx="8"/><text x="836" y="193">Vigia</text><text class="m" x="836" y="213">acompanha a entrada</text>
+            <rect class="box" x="820" y="240" width="240" height="74" rx="8"/><text x="836" y="263">Multigás certificado</text><text class="m" x="836" y="283">confirma O₂, H₂S e demais gases</text><text class="m" x="836" y="299">antes da entrada</text>
+          </svg>
+        </div>
+
+        <div class="card c7">
+          <header><h2>Componentes</h2></header>
+          <div class="scroll"><table class="tbl">
+            <tr><th>Componente</th><th>Função</th><th>Origem</th></tr>
+            <tr><td>ESP32-CAM</td><td>Vídeo remoto: obstáculos e nível de água</td><td><span class="pill good">documento</span></td></tr>
+            <tr><td>MQ-2</td><td>Gases inflamáveis (LIE)</td><td><span class="pill good">documento</span></td></tr>
+            <tr><td>MQ-7</td><td>Monóxido de carbono (CO)</td><td><span class="pill good">documento</span></td></tr>
+            <tr><td>Rádio e cabo umbilical</td><td>Enlace híbrido; içamento vertical e imunidade à perda de sinal</td><td><span class="pill good">documento</span></td></tr>
+            <tr><td>Sensor de O₂</td><td>Fecha a lacuna do multigás (O₂, LIE, CO, H₂S)</td><td><span class="pill warn">proposta</span></td></tr>
+            <tr><td>Sensor de H₂S</td><td>Gás comum em galerias de esgoto</td><td><span class="pill warn">proposta</span></td></tr>
+            <tr><td>Invólucro intrinsecamente seguro</td><td>Uso em área classificada (NR-33, 33.5.15.4)</td><td><span class="pill warn">proposta</span></td></tr>
+            <tr><td>Alarme sonoro, visual e vibratório</td><td>Simultâneos (NR-33, 33.5.15.4)</td><td><span class="pill warn">proposta</span></td></tr>
+            <tr><td>Painel web (esta central)</td><td>Operação, testes e rascunho da PET</td><td><span class="pill info">protótipo de interface</span></td></tr>
+          </table></div>
+        </div>
+
+        <div class="card c5">
+          <header><h2>Mensagem de telemetria (exemplo)</h2><span class="pill warn">proposta</span></header>
+<pre class="code">{
+  "t": 128.5,
+  "pos_m": 8.4,
+  "enlace": "umbilical",
+  "bateria_pct": 91,
+  "lie_pct": 3.2,
+  "co_ppm": 18,
+  "o2_pct": null,
+  "agua_cm": 6,
+  "sensores": { "mq2": "ok", "mq7": "ok" },
+  "alarmes": []
+}</pre>
+          <p class="muted" style="margin:12px 0 0;font-size:13px">O campo de oxigênio aparece vazio de propósito: o protótipo atual não mede O₂, e o painel deixa isso explícito em vez de assumir normalidade.</p>
+        </div>
+
+        <div class="card c12">
+          <header><h3>Fluxo de uso em campo</h3></header>
+          <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+            <div><h3>1. Preparar</h3><p class="muted" style="margin:4px 0 0">Auto-zero em ar limpo e teste de resposta dos sensores, antes de cada jornada.</p></div>
+            <div><h3>2. Inspecionar</h3><p class="muted" style="margin:4px 0 0">Descer ou avançar com o robô, com o supervisor de entrada e o vigia do lado de fora.</p></div>
+            <div><h3>3. Mapear</h3><p class="muted" style="margin:4px 0 0">Ver imagem, leituras por metro e alarmes. O retorno é automático se o enlace cair.</p></div>
+            <div><h3>4. Decidir</h3><p class="muted" style="margin:4px 0 0">O semáforo apoia; o supervisor decide, após confirmar O₂ e H₂S com multigás certificado.</p></div>
+            <div><h3>5. Registrar</h3><p class="muted" style="margin:4px 0 0">Importar as leituras para o rascunho da PET, que o supervisor emite e assina.</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<a class="btn primary fab" href="#proposta" id="fab" data-lead>Fale com a gente</a>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+(()=>{
+'use strict';
+const $=(s,r=document)=>r.querySelector(s);
+const $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const rnd=(a=1)=>(Math.random()*2-1)*a;
+const f1=v=>v.toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1});
+const f0=v=>Math.round(v).toLocaleString('pt-BR');
+const fmtT=t=>{t=Math.max(0,Math.floor(t));return 'T+'+String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')};
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const css=getComputedStyle(document.documentElement);
+const cv=n=>css.getPropertyValue(n).trim();
+const toast=(m)=>{const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(toast.h);toast.h=setTimeout(()=>t.hidden=true,2200)};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* ============ estado ============ */
+const CFG={thr:{lel:10,co:39,water:30,h2s:8},phase2:false,role:'operador',autoReturn:true,warp:1,speed:.6,light:true,mode:'umbilical',env:'vertical'};
+let LOG=[];
+function newState(){
+  return {t:0,mode:CFG.mode,env:CFG.env,pos:6,pan:0,move:0,estop:false,returning:false,autodrive:0,
+    lel:0,co:2,lelShown:0,coShown:2,o2:20.9,h2s:0,o2Shown:20.9,h2sShown:0,frozen:{lel:null,co:null},faults:{mq2:false,mq7:false},lastChg:{lel:0,co:0},
+    bumpOn:{lel:false,co:false},gas:{},battery:100,drain:0,rssi:null,link:true,linkLostAt:null,forceLoss:false,
+    water:6,obstacle:false,obsPos:0,al:{},evt:{},trail:[],hist:[],tension:6,latency:30,
+    pre:{zero:0,mq2:0,mq7:0,running:null},run:null,hasMoved:false,power:'on',warmEnd:0};
+}
+let S=newState();
+let curTab='proposta';
+let results={};
+let VLVL=0;
+let DEC=[];
+let M;
+function resetM(){M={start:new Date(),maxLel:0,maxCo:0,minO2:null,maxH2s:0,maxPos:0,alarms:{}}}
+resetM();
+let queue=[];
+const SCALE=()=>S.env==='vertical'?25:60;
+
+function log(level,msg){
+  LOG.unshift({t:S.t,level,msg});
+  if(LOG.length>80)LOG.pop();
+  renderLog();
+  if(level==='crit')beep();
+}
+function renderLog(){
+  const html=LOG.map(e=>`<li><time>${fmtT(e.t)}</time><i class="dot ${e.level==='ok'?'good':e.level==='info'?'':e.level}"></i><span>${esc(e.msg)}</span></li>`).join('')||'<li><span></span><span></span><span class="muted">Sem eventos.</span></li>';
+  $('#log').innerHTML=html;$('#log2').innerHTML=html;
+}
+
+/* ============ som ============ */
+let actx=null,sound=false;
+function beep(){
+  if(!sound)return;
+  try{
+    actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+    const o=actx.createOscillator(),g=actx.createGain();
+    o.frequency.value=880;o.connect(g);g.connect(actx.destination);
+    g.gain.setValueAtTime(.08,actx.currentTime);g.gain.exponentialRampToValueAtTime(.0001,actx.currentTime+.35);
+    o.start();o.stop(actx.currentTime+.36);
+  }catch(e){}
+}
+
+/* ============ alarmes ============ */
+function setAlarm(key,level,msg){
+  const prev=S.al[key]||0;
+  if(level===prev)return;
+  S.al[key]=level;
+  if(level>0){
+    S.evt[key]=S.evt[key]??S.t;
+    if(level===2)S.evt[key+'_crit']=S.evt[key+'_crit']??S.t;
+    M.alarms[key]=(M.alarms[key]||0)+1;
+    log(level===2?'crit':'warn',msg);
+  }else log('ok',msg);
+}
+
+/* ============ gás ============ */
+function conc(kind,pos){
+  let v=kind==='lel'?0:kind==='co'?2:kind==='o2'?20.9:0;
+  const g=S.gas[kind];
+  if(g){const k=clamp((S.t-g.t0)/g.ramp,0,1);v+=g.peak*Math.exp(-Math.pow((pos-g.src)/g.w,2))*k}
+  if(S.bumpOn[kind])v=Math.max(v,kind==='lel'?50:100);
+  return v;
+}
+
+/* ============ passo da simulação ============ */
+function step(dt){
+  if(S.power==='off')return;
+  S.t+=dt;
+  if(S.power==='warm'&&S.t>=S.warmEnd){S.power='on';log('ok','Sensores prontos: execute a pré-missão');syncCtl()}
+  if(S.run)scenTick();
+  // enlace
+  const loss=1.1*S.pos+(S.env==='vertical'?4*Math.max(0,S.pos-2):0);
+  let next;
+  if(S.mode==='radio'){
+    S.rssi=-42-loss+rnd(1.2);
+    next=!(S.forceLoss||S.rssi<-90||(!S.link&&S.rssi<-84));
+    S.latency=60+loss*3+rnd(15);
+  }else{S.rssi=null;next=!S.forceLoss;S.latency=26+rnd(6)}
+  if(S.link&&!next)S.linkLostAt=S.t;
+  if(!S.link&&next){S.linkLostAt=null;log('ok','Enlace restabelecido')}
+  S.link=next;
+  setAlarm('link',S.link?0:2,'Enlace perdido: vídeo e leituras interrompidos');
+  if(!S.link&&CFG.autoReturn&&!S.returning&&S.pos>0&&S.t-S.linkLostAt>=5){
+    S.returning=true;S.evt.autoreturn=S.t;log('warn','Retorno automático iniciado após 5 s sem enlace');
+  }
+  // bateria
+  const moving=S.move!==0||S.returning||S.autodrive!==0;
+  S.battery=clamp(S.battery-dt*((S.drain||0)+(moving?.05:.02)),0,100);
+  const bl=S.battery<15?2:S.battery<30?1:0;
+  setAlarm('battery',bl,bl===2?`Bateria crítica (${f0(S.battery)}%)`:bl===1?`Bateria baixa (${f0(S.battery)}%)`:'Bateria normalizada');
+  if(bl===2&&CFG.autoReturn&&!S.returning&&S.pos>0){S.returning=true;S.evt.autoreturn=S.t;log('warn','Retorno automático iniciado por bateria crítica')}
+  // movimento
+  let dir=S.autodrive||S.move;
+  if(S.estop)dir=0;
+  if(S.returning)dir=-1;
+  if(!S.link&&!S.returning)dir=0;
+  const dist=S.obstacle?S.obsPos-S.pos:Infinity;
+  if(dir>0&&dist<.8){dir=0;if(!S.evt.autostop){S.evt.autostop=S.t;log('warn','Parada automática: obstáculo a menos de 1 m')}}
+  const sp=CFG.speed*(S.returning?1.5:1);
+  const prev=S.pos;
+  S.pos=clamp(S.pos+dir*sp*dt,0,SCALE());
+  if(Math.abs(S.pos-prev)>0)S.hasMoved=true;
+  if(S.returning&&S.pos<=0){S.returning=false;log('ok','Robô de volta à boca de visita')}
+  if(S.estop&&!S.stopLogged){S.stopLogged=true}
+  S.pan*=.92;
+  S.tension=clamp(4+S.pos*.9+(S.obstacle&&dist<1.5&&dist>-1?25:0)+rnd(1.5),0,100);
+  // sensores
+  const tau={lel:3,co:8,o2:4,h2s:6},nz={lel:.25,co:.8,o2:.04,h2s:.12};
+  (CFG.phase2?['lel','co','o2','h2s']:['lel','co']).forEach(k=>{
+    const faultKey={lel:'mq2',co:'mq7'}[k];
+    const old=S[k];
+    if(S.faults[faultKey]){S[k]=S.frozen[k]}
+    else{
+      const tgt=conc(k,S.pos);
+      S[k]+= (tgt-S[k])*(1-Math.exp(-dt/tau[k]))+rnd(nz[k]);
+      S[k]=Math.max(0,S[k]);
+    }
+    if(Math.abs(S[k]-old)>1e-6)S.lastChg[k]=S.t;
+    if(S.link){S[k+'Shown']=S[k]}
+  });
+  if(S.link&&S.hasMoved!==undefined){
+    const i=Math.floor(S.pos);
+    const c=S.trail[i]||(S.trail[i]={lel:0,co:0,h2s:0,o2:99});
+    c.lel=Math.max(c.lel,S.lelShown);c.co=Math.max(c.co,S.coShown);
+    if(CFG.phase2){c.h2s=Math.max(c.h2s,S.h2sShown);c.o2=Math.min(c.o2,S.o2Shown)}
+    M.maxLel=Math.max(M.maxLel,S.lelShown);M.maxCo=Math.max(M.maxCo,S.coShown);M.maxPos=Math.max(M.maxPos,S.pos);
+    if(CFG.phase2){M.maxH2s=Math.max(M.maxH2s,S.h2sShown);M.minO2=M.minO2===null?S.o2Shown:Math.min(M.minO2,S.o2Shown)}
+  }
+  // alarmes de gás
+  if(S.power==='on'){
+  const tl=CFG.thr.lel,tc=CFG.thr.co;
+  const lv=(v,t)=>v>=t?2:v>=t/2?1:0;
+  const al=lv(S.lelShown,tl),ac=lv(S.coShown,tc);
+  setAlarm('lel',al,al===2?`LIE em ${f1(S.lelShown)}%: acima do limite de ${tl}%`:al===1?`Pré-alarme de LIE: ${f1(S.lelShown)}%`:'LIE normalizado');
+  setAlarm('co',ac,ac===2?`CO em ${f0(S.coShown)} ppm: acima do limite de ${tc} ppm`:ac===1?`Pré-alarme de CO: ${f0(S.coShown)} ppm`:'CO normalizado');
+  if(CFG.phase2){
+    const o=(S.o2Shown<19.5||S.o2Shown>23)?2:(S.o2Shown<20.5||S.o2Shown>22.5)?1:0;
+    setAlarm('o2',o,o===2?`O₂ em ${f1(S.o2Shown)}%: fora da faixa de 19,5% a 23%`:o===1?`Pré-alarme de O₂: ${f1(S.o2Shown)}%`:'O₂ normalizado');
+    const h=lv(S.h2sShown,CFG.thr.h2s);
+    setAlarm('h2s',h,h===2?`H₂S em ${f1(S.h2sShown)} ppm: acima do limite de ${CFG.thr.h2s} ppm`:h===1?`Pré-alarme de H₂S: ${f1(S.h2sShown)} ppm`:'H₂S normalizado');
+  }
+  // sensor parado
+  if(S.link){
+    const stale=['lel','co'].find(k=>S.t-S.lastChg[k]>8);
+    setAlarm('sensor',stale?2:0,stale?`Sensor ${stale==='lel'?'MQ-2':'MQ-7'} sem variação: executar teste de resposta`:'Sensores respondendo');
+  }
+  }
+  // água e obstáculo
+  const wl=S.water>CFG.thr.water?1:0;
+  setAlarm('water',wl,wl?`Nível de água alto: ${f0(S.water)} cm`:'Nível de água normalizado');
+  const ol=!S.obstacle||dist<0?0:dist<.8?2:dist<2?1:0;
+  setAlarm('obstacle',ol,ol===2?'Obstáculo a menos de 1 m':ol===1?`Obstáculo à frente, ${f1(dist)} m`:'Caminho livre');
+  // pré-missão em andamento
+  const p=S.pre.running;
+  if(p&&S.t>=p.end){
+    S.pre.running=null;
+    if(p.k==='zero'){S.pre.zero=S.t;log('ok','Auto-zero (ar limpo) concluído')}
+    else{
+      S.bumpOn.lel=S.bumpOn.co=false;
+      const fk=p.k==='mq2'?'mq2':'mq7',kk=p.k==='mq2'?'lel':'co';
+      const ok=!S.faults[fk]&&S[kk]>(kk==='lel'?20:40);
+      S.pre[p.k]=ok?S.t:-1;
+      log(ok?'ok':'crit',ok?`Teste de resposta do ${p.k==='mq2'?'MQ-2':'MQ-7'} aprovado`:`${p.k==='mq2'?'MQ-2':'MQ-7'} não respondeu ao gás de teste`);
+    }
+  }
+  // histórico
+  S.hist.push({t:S.t,lel:S.lelShown,co:S.coShown});
+  while(S.hist.length&&S.hist[0].t<S.t-60)S.hist.shift();
+  // avaliação do cenário
+  if(S.run)scenEval();
+}
+
+/* ============ cenários ============ */
+const anyEvt=l=>l.find(k=>S.evt[k]!==undefined);
+const PASS=(t,m)=>({done:true,pass:true,t,msg:m});
+const FAIL=m=>({done:true,pass:false,msg:m});
+const SC=[
+{id:'normal',tag:'Referência',nome:'Atmosfera normal',desc:'Ar limpo ao longo da galeria. Nenhum alarme deve disparar.',acc:'Sem alarmes por 20 s',limit:20,
+ setup(){S.pos=6},
+ eval(r){const b=anyEvt(['lel','co','link','battery','obstacle','sensor','water','o2','h2s']);if(b)return FAIL('Alarme indevido: '+b);if(r.el>=20)return PASS(null,'Nenhum alarme em 20 s')}},
+{id:'leak',tag:'Gás',nome:'Vazamento de gás inflamável',desc:'A concentração de gás inflamável sobe ao redor do robô até ultrapassar o limite de LIE.',acc:'Alarme de LIE em até 30 s',limit:30,
+ setup(){S.pos=8;S.gas={lel:{src:8,peak:32,w:4,t0:S.t+1,ramp:5}}},
+ eval(r){if(S.evt.lel_crit!==undefined)return PASS(S.evt.lel_crit-r.t0,'Alarme de LIE disparado');if(r.el>=30)return FAIL('Sem alarme de LIE em 30 s')}},
+{id:'co',tag:'Gás',nome:'Acúmulo de monóxido de carbono',desc:'O CO aumenta de forma gradual. O MQ-7 responde mais devagar, e o teste mede quanto.',acc:'Alarme de CO em até 45 s',limit:45,
+ setup(){S.pos=8;S.gas={co:{src:8,peak:170,w:4,t0:S.t+1,ramp:6}}},
+ eval(r){if(S.evt.co_crit!==undefined)return PASS(S.evt.co_crit-r.t0,'Alarme de CO disparado');if(r.el>=45)return FAIL('Sem alarme de CO em 45 s')}},
+{id:'signal',tag:'Enlace',nome:'Perda de sinal de rádio',desc:'O rádio cai a 6 m de profundidade. O robô deve voltar sozinho. Repita em cabo umbilical para comparar.',acc:'Retorno automático em até 10 s após a perda',limit:30,
+ setup(){S.mode='radio';S.env='vertical';S.pos=6;CFG.autoReturn=true;syncCtl()},
+ tick(r){if(r.el>=3)S.forceLoss=true},
+ eval(r){if(S.evt.autoreturn!==undefined&&S.evt.link!==undefined){const d=S.evt.autoreturn-S.evt.link;return d<=10?PASS(d,'Retorno iniciado após '+f1(d)+' s'):FAIL('Retorno demorou '+f1(d)+' s')}if(r.el>=30)return FAIL('Retorno não iniciou')},
+ cleanup(){S.forceLoss=false}},
+{id:'obstacle',tag:'Mecânica',nome:'Obstáculo e água alta',desc:'Lama e detritos aparecem à frente, com água acima do limite. O robô avança sozinho até encontrá-los.',acc:'Parada a menos de 1 m e alerta de água',limit:30,
+ setup(){S.pos=2;S.obstacle=true;S.obsPos=8;S.water=45;S.autodrive=1},
+ eval(r){if(S.evt.autostop!==undefined&&S.evt.water!==undefined)return PASS(S.evt.autostop-r.t0,'Parou antes do obstáculo');if(r.el>=30)return FAIL('Não parou a tempo')},
+ cleanup(){S.autodrive=0}},
+{id:'battery',tag:'Energia',nome:'Bateria crítica',desc:'A carga cai rápido durante a inspeção. O robô deve avisar e voltar antes de acabar.',acc:'Alerta e retorno automático abaixo de 15%',limit:30,
+ setup(){S.battery=24;S.pos=10;S.drain=.9;CFG.autoReturn=true;syncCtl()},
+ eval(r){if(S.evt.battery_crit!==undefined&&S.evt.autoreturn!==undefined)return PASS(S.evt.autoreturn-r.t0,'Retorno por bateria');if(r.el>=30)return FAIL('Retorno não iniciou')},
+ cleanup(){S.drain=0}},
+{id:'fault',tag:'Sensor',nome:'Falha de sensor',desc:'O MQ-2 trava no último valor, como acontece com um sensor danificado. O painel deve perceber.',acc:'Falha detectada em até 15 s',limit:22,
+ setup(){S.pos=6},
+ tick(r){if(r.el>=2&&!S.faults.mq2){S.faults.mq2=true;S.frozen.lel=S.lel}},
+ eval(r){if(S.evt.sensor!==undefined)return PASS(S.evt.sensor-(r.t0+2),'Falha detectada');if(r.el>=22)return FAIL('Falha não detectada')},
+ cleanup(){S.faults.mq2=false}},
+{id:'bump',tag:'Calibração',nome:'Teste de resposta (bump test)',desc:'Gás de teste é aplicado aos sensores. Eles devem chegar a pelo menos metade do valor aplicado.',acc:'MQ-2 e MQ-7 a ≥ 50% em até 10 s',limit:11,
+ setup(){S.pos=3},
+ tick(r){S.bumpOn.lel=S.bumpOn.co=r.el>=1&&r.el<10.5},
+ eval(r){if(S.lel>=25&&S.co>=50)return PASS(r.el-1,'Ambos responderam');if(r.el>=11)return FAIL('Resposta insuficiente')},
+ cleanup(){S.bumpOn.lel=S.bumpOn.co=false}},
+{id:'o2',tag:'Gás · fase 2',nome:'Deficiência de oxigênio',desc:'O oxigênio cai abaixo da faixa segura, sem cheiro nem aviso. Exige o sensor de O₂ da fase 2, ligado automaticamente.',acc:'Alarme de O₂ em até 30 s',limit:30,
+ setup(){CFG.phase2=true;S.pos=8;S.gas={o2:{src:8,peak:-3.4,w:4,t0:S.t+1,ramp:6}};syncCtl()},
+ eval(r){if(S.evt.o2_crit!==undefined)return PASS(S.evt.o2_crit-r.t0,'Alarme de O₂ disparado');if(r.el>=30)return FAIL('Sem alarme de O₂ em 30 s')}},
+{id:'h2s',tag:'Gás · fase 2',nome:'Acúmulo de sulfeto de hidrogênio',desc:'H₂S, típico de galerias de esgoto, sobe ao redor do robô. Exige o sensor de H₂S da fase 2, ligado automaticamente.',acc:'Alarme de H₂S em até 40 s',limit:40,
+ setup(){CFG.phase2=true;S.pos=8;S.gas={h2s:{src:8,peak:30,w:4,t0:S.t+1,ramp:6}};syncCtl()},
+ eval(r){if(S.evt.h2s_crit!==undefined)return PASS(S.evt.h2s_crit-r.t0,'Alarme de H₂S disparado');if(r.el>=40)return FAIL('Sem alarme de H₂S em 40 s')}}
+];
+function startScenario(id){
+  if(S.run)endScenario(true);
+  resetM();
+  const keepPre=S.pre;
+  S=newState();S.pre=keepPre;S.pre.running=null;
+  const sc=SC.find(s=>s.id===id);
+  sc.setup();
+  S.run={sc,t0:S.t,el:0};
+  results[id]={state:'run'};
+  log('info','Cenário iniciado: '+sc.nome);
+  renderLab();syncCtl();
+}
+function scenTick(){const r=S.run;r.el=S.t-r.t0;r.sc.tick&&r.sc.tick(r)}
+function scenEval(){
+  const r=S.run;if(!r)return;
+  const out=r.sc.eval(r);
+  if(out&&out.done){
+    results[r.sc.id]={state:out.pass?'pass':'fail',msg:out.msg,t:out.t};
+    log(out.pass?'ok':'crit',`${r.sc.nome}: ${out.pass?'aprovado':'reprovado'}. ${out.msg}`);
+    endScenario(false);
+    if(queue.length)setTimeout(()=>{const n=queue.shift();if(n)startScenario(n)},1200);
+    else $('#run-all').disabled=false;
+    renderLab();
+  }
+}
+function endScenario(abort){
+  if(!S.run)return;
+  S.run.sc.cleanup&&S.run.sc.cleanup();
+  if(abort)results[S.run.sc.id]={state:'idle'};
+  S.run=null;
+}
+
+/* ============ pré-missão ============ */
+function preAction(k){
+  if(S.pre.running||S.power!=='on')return;
+  S.pre.running={k,end:S.t+(k==='zero'?3:5)};
+  if(k==='mq2')S.bumpOn.lel=true;
+  if(k==='mq7')S.bumpOn.co=true;
+  log('info',k==='zero'?'Auto-zero em andamento':'Teste de resposta em andamento: '+(k==='mq2'?'MQ-2':'MQ-7'));
+}
+let preSig='';
+function renderPre(){
+  const sig=JSON.stringify([S.pre.zero,S.pre.mq2,S.pre.mq7,S.pre.running&&S.pre.running.k,S.power]);
+  if(sig===preSig)return;preSig=sig;
+  const items=[['zero','Auto-zero em ar limpo','Zera os sensores antes da jornada'],['mq2','Teste de resposta: MQ-2','Gás de teste nos inflamáveis'],['mq7','Teste de resposta: MQ-7','Gás de teste no CO']];
+  $('#pre').innerHTML=items.map(([k,t,d])=>{
+    const v=S.pre[k],run=S.pre.running&&S.pre.running.k===k;
+    const st=run?'<span class="pill info">em andamento</span>':v===null?'<span class="pill warn">pendente</span>':v<0?'<span class="pill crit">falhou</span>':`<span class="pill good">ok ${fmtT(v)}</span>`;
+    return `<li><div>${t}<small>${d}</small></div><div style="display:flex;gap:8px;align-items:center">${st}<button class="btn sm" data-pre="${k}" ${S.pre.running||S.power!=='on'?'disabled':''}>Executar</button></div></li>`;
+  }).join('');
+}
+
+/* ============ veredito ============ */
+function verdict(){
+  if(S.power==='off'){VLVL=2;const el=$('#verdict');el.className='verdict off';el.innerHTML='<span class="kicker">Apoio à decisão · Desligado</span><h3>Robô desligado</h3><small>Ligue o robô, espere o aquecimento dos sensores e execute a pré-missão para receber leituras.</small>';renderDecision();return}
+  const reasons=[];let lvl=0;
+  const A=S.al;
+  if(!S.link){lvl=2;reasons.push('Sem dados do robô: as leituras abaixo estão congeladas')}
+  if(A.lel===2){lvl=2;reasons.push(`Inflamáveis em ${f1(S.lelShown)}% LIE, acima de ${CFG.thr.lel}%`)}
+  if(A.co===2){lvl=2;reasons.push(`CO em ${f0(S.coShown)} ppm, acima de ${CFG.thr.co} ppm`)}
+  if(A.o2===2){lvl=2;reasons.push(`O₂ em ${f1(S.o2Shown)}%, fora de 19,5% a 23%`)}
+  if(A.h2s===2){lvl=2;reasons.push(`H₂S em ${f1(S.h2sShown)} ppm, acima de ${CFG.thr.h2s} ppm`)}
+  if(A.sensor===2){lvl=Math.max(lvl,1);reasons.push('Sensor sem variação: leitura não confiável')}
+  if(A.lel===1&&lvl<2){lvl=Math.max(lvl,1);reasons.push(`Pré-alarme de inflamáveis: ${f1(S.lelShown)}% LIE`)}
+  if((A.o2===1||A.h2s===1)&&lvl<2){lvl=Math.max(lvl,1);reasons.push('Pré-alarme de O₂ ou H₂S')}
+  if(A.co===1&&lvl<2){lvl=Math.max(lvl,1);reasons.push(`Pré-alarme de CO: ${f0(S.coShown)} ppm`)}
+  const preBad=[S.pre.zero,S.pre.mq2,S.pre.mq7].some(v=>v<0);
+  if(preBad){lvl=Math.max(lvl,1);reasons.push('Teste de resposta falhou na pré-missão')}
+  if(S.power==='warm'){lvl=Math.max(lvl,1);reasons.push('Sensores aquecendo: aguarde')}
+  else if([S.pre.zero,S.pre.mq2,S.pre.mq7].some(v=>v===null)){lvl=Math.max(lvl,1);reasons.push('Pré-missão incompleta: auto-zero e testes de resposta')}
+  const T=lvl===2?['Perigo','Não liberar a entrada']:lvl===1?['Atenção','Confirmar antes de decidir']:['Sem alarme','Nenhum alarme nos sensores disponíveis'];
+  const cls=lvl===2?'crit':lvl===1?'warn':'';
+  const el=$('#verdict');
+  el.className='verdict '+cls;
+  el.innerHTML=`<span class="kicker">Apoio à decisão · ${T[0]}</span><h3>${T[1]}</h3>${reasons.length?'<ul>'+reasons.map(r=>`<li>${esc(r)}</li>`).join('')+'</ul>':''}<small>${CFG.phase2?'Fase 2 simulada: os sensores de O₂ e H₂S ainda não existem no protótipo. Confirme com multigás certificado antes da PET. Quem decide é o supervisor de entrada.':'O₂ e H₂S não são medidos por este protótipo. Confirme com multigás certificado antes da PET. Quem decide é o supervisor de entrada.'}</small>`;
+  VLVL=lvl;renderDecision();
+}
+
+/* ============ UI ============ */
+function tile(name,sens,val,unit,max,thr,al,off,dim,foot){
+  const lvl=al===2?'crit':al===1?'warn':'';
+  if(off)return `<div class="tile off"><div class="lab"><span>${name}</span><span class="pill">${off===true?'sem sensor':off}</span></div><div class="val">—<small>${unit}</small></div><div class="bar"></div><div class="foot"><span>${sens}</span><span>${off===true?'lacuna':'—'}</span></div></div>`;
+  return `<div class="tile ${dim?'dim':''}"><div class="lab"><span>${name}</span><span class="pill ${lvl||'good'}">${al===2?'alarme':al===1?'pré-alarme':'normal'}</span></div>
+  <div class="val">${unit==='ppm'?f0(val):f1(val)}<small>${unit}</small></div>
+  <div class="bar"><i class="${lvl}" style="width:${clamp(val/max*100,0,100)}%"></i><u style="left:${clamp(thr/max*100,0,100)}%"></u></div>
+  <div class="foot"><span>${sens}</span><span>${foot||('limite '+(unit==='ppm'?f0(thr):f1(thr)))}</span></div></div>`;
+}
+function renderGases(){
+  if(S.power==='off'){$('#gases').innerHTML=[['Inflamáveis','MQ-2','% LIE'],['Monóxido de carbono','MQ-7','ppm'],['Oxigênio',CFG.phase2?'sensor de O₂ (fase 2)':'sem sensor','% O₂'],['Sulfeto de hidrogênio',CFG.phase2?'sensor de H₂S (fase 2)':'H₂S','ppm']].map(a=>tile(a[0],a[1],0,a[2],1,1,0,'desligado')).join('');return}
+  const dim=!S.link;
+  $('#gases').innerHTML=
+    tile('Inflamáveis','MQ-2',S.lelShown,'% LIE',50,CFG.thr.lel,S.al.lel||0,false,dim)+
+    tile('Monóxido de carbono','MQ-7',S.coShown,'ppm',200,CFG.thr.co,S.al.co||0,false,dim)+
+    (CFG.phase2?tile('Oxigênio','sensor de O₂ (fase 2)',S.o2Shown,'% O₂',25,19.5,S.al.o2||0,false,dim,'faixa 19,5 a 23'):tile('Oxigênio','alvo 20,9% (NR-33)',0,'% O₂',25,20.9,0,true))+
+    (CFG.phase2?tile('Sulfeto de hidrogênio','sensor de H₂S (fase 2)',S.h2sShown,'ppm (H₂S)',30,CFG.thr.h2s,S.al.h2s||0,false,dim):tile('Sulfeto de hidrogênio','H₂S',0,'ppm',50,10,0,true));
+}
+function renderTelem(){
+  const rows=[
+    ['Posição',(S.env==='vertical'?'prof. ':'dist. ')+f1(S.pos)+' m'],
+    ['Cabo desenrolado',S.mode==='umbilical'?f1(S.pos)+' m':'—'],
+    ['Tensão do cabo',S.mode==='umbilical'?f0(S.tension)+'%':'—'],
+    ['Sinal',S.mode==='radio'?(S.rssi===null?'—':f0(S.rssi)+' dBm'):'cabo'],
+    ['Latência',S.link?f0(S.latency)+' ms':'—'],
+    ['Bateria',f0(S.battery)+'%'],
+    ['Nível de água',f0(S.water)+' cm'],
+    ['Obstáculo',S.obstacle&&S.obsPos-S.pos>0?f1(S.obsPos-S.pos)+' m':'nenhum']
+  ];
+  $('#telem').innerHTML=rows.map(r=>`<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('');
+}
+function renderTop(){
+  const d=$('#d-link');
+  d.className='dot '+(S.power==='off'?'':S.link?'good':'crit');
+  $('#t-link').textContent=S.power==='off'?'desligado':S.mode==='radio'?(S.link?'rádio':'perdido'):(S.link?'cabo':'perdido');
+  $('#t-agec').hidden=S.link||S.power==='off';if(!S.link)$('#t-age').textContent=f0(S.t-(S.linkLostAt||S.t))+' s';
+  $('#t-bat').textContent=f0(S.battery)+'%';
+  $('#t-lel').textContent=S.power==='off'?'—':f1(S.lelShown)+'%';
+  $('#t-co').textContent=S.power==='off'?'—':f0(S.coShown)+' ppm';
+  const st=$('#c-state');
+  const txt=S.power==='off'?'Desligado':S.power==='warm'?'Aquecendo':S.estop?'Parada de emergência':S.returning?'Retornando':!S.link?'Sem enlace':S.autodrive?'Automático':S.move>0?(S.env==='vertical'?'Descendo':'Avançando'):S.move<0?(S.env==='vertical'?'Subindo':'Recuando'):'Parado';
+  st.textContent=txt;st.className='pill '+(S.estop||!S.link?'crit':S.returning?'warn':S.move||S.autodrive?'info':'');
+  $('#c-env').textContent=S.env==='vertical'?'Acesso vertical':'Acesso horizontal';
+}
+function renderLive(){
+  const a=Object.entries(S.al).filter(e=>e[1]>0).length;
+  $('#lab-live').innerHTML=
+   `<div><span>Cenário</span><b>${S.run?esc(S.run.sc.nome):'nenhum'}</b></div>
+    <div><span>Tempo</span><b>${S.run?f1(S.run.el)+' s':'—'}</b></div>
+    <div><span>LIE</span><b>${f1(S.lelShown)}%</b></div><div><span>CO</span><b>${f0(S.coShown)} ppm</b></div>
+    <div><span>Enlace</span><b>${S.link?(S.mode==='radio'?'rádio':'cabo'):'perdido'}</b></div>
+    <div><span>Bateria</span><b>${f0(S.battery)}%</b></div><div><span>Posição</span><b>${f1(S.pos)} m</b></div>
+    <div><span>Alarmes ativos</span><b>${a}</b></div>`;
+}
+let labSig='';
+function updateProg(){if(!S.run)return;const i=SC.findIndex(x=>x.id===S.run.sc.id);const el=$$('#scn-grid .prog i')[i];if(el)el.style.width=clamp(S.run.el/S.run.sc.limit*100,0,100)+'%'}
+function renderLab(){
+  const sig=JSON.stringify(results)+(S.run?S.run.sc.id:'');
+  if(sig===labSig)return;labSig=sig;
+  $('#scn-grid').innerHTML=SC.map(sc=>{
+    const r=results[sc.id]||{state:'idle'};
+    const pill=r.state==='pass'?'<span class="pill good">aprovado</span>':r.state==='fail'?'<span class="pill crit">reprovado</span>':r.state==='run'?'<span class="pill info">executando</span>':'<span class="pill">não executado</span>';
+    const prog=r.state==='run'&&S.run&&S.run.sc.id===sc.id?clamp(S.run.el/sc.limit*100,0,100):0;
+    return `<div class="card c3 scn"><div class="row"><span class="pill info">${sc.tag}</span>${pill}</div><h3>${sc.nome}</h3><p>${sc.desc}</p><div class="acc"><b>Critério:</b> ${sc.acc}</div><div class="prog" aria-hidden="true"><i style="width:${prog}%"></i></div><footer><span class="muted" style="font-size:12px">${r.msg?esc(r.msg):''}</span><button class="btn sm primary" data-run="${sc.id}">${r.state==='run'?'Reiniciar':'Executar'}</button></footer></div>`;
+  }).join('');
+  const rows=SC.map(sc=>{const r=results[sc.id]||{state:'idle'};
+    const st=r.state==='pass'?'<span class="pill good">aprovado</span>':r.state==='fail'?'<span class="pill crit">reprovado</span>':r.state==='run'?'<span class="pill info">executando</span>':'<span class="pill">pendente</span>';
+    return `<tr><td>${sc.nome}</td><td>${sc.acc}</td><td class="mono">${r.t!=null&&r.t!==undefined?f1(r.t)+' s':'—'}</td><td>${st}</td></tr>`}).join('');
+  $('#res-tbl').innerHTML=`<tr><th>Cenário</th><th>Critério</th><th>Resposta</th><th>Resultado</th></tr>${rows}`;
+  const vals=Object.values(results),p=vals.filter(r=>r.state==='pass').length,f=vals.filter(r=>r.state==='fail').length;
+  $('#res-sum').innerHTML=`<span class="pill good">${p} aprovados</span><span class="pill crit">${f} reprovados</span><span class="pill">${SC.length-p-f} pendentes</span>`;
+}
+function syncCtl(){
+  $$('#seg-mode button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===S.mode)));
+  $$('#seg-env button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===S.env)));
+  $$('#seg-auto button').forEach(b=>b.setAttribute('aria-pressed',String((b.dataset.v==='1')===CFG.autoReturn)));
+  $$('#seg-warp button').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.v===CFG.warp)));
+  $$('#seg-p2 button').forEach(b=>b.setAttribute('aria-pressed',String((b.dataset.v==='1')===CFG.phase2)));
+  $('#role').value=CFG.role;$('#thr-h2s').value=CFG.thr.h2s;
+  const off=S.power==='off';
+  $('#pwr').textContent='Robô: '+(off?'desligado':S.power==='warm'?'aquecendo':'ligado');
+  $('#pwr').setAttribute('aria-pressed',String(!off));
+  $$('#pad button').forEach(b=>b.disabled=off);
+  $('#b-ret').disabled=off;$('#b-stop').disabled=off;
+  $('#b-light').textContent='Luz: '+(CFG.light?'ligada':'desligada');
+  $('#b-light').setAttribute('aria-pressed',String(CFG.light));
+  $('#b-stop').textContent=S.estop?'Liberar parada':'Parada de emergência';
+}
+
+/* ============ desenho: câmera ============ */
+const cam=$('#cam'),cg=cam.getContext('2d');
+function drawCam(ts){
+  const W=960,H=540,g=cg;
+  if(S.power==='off'){g.fillStyle='#020605';g.fillRect(0,0,W,H);g.fillStyle='rgba(210,255,230,.4)';g.font='600 30px JetBrains Mono, monospace';g.textAlign='center';g.fillText('ROBÔ DESLIGADO',W/2,H/2);g.font='400 18px JetBrains Mono, monospace';g.fillText('use o botão Robô no topo da página para ligar',W/2,H/2+34);g.textAlign='left';return}
+  if(!S.link){
+    g.fillStyle='#101612';g.fillRect(0,0,W,H);
+    for(let i=0;i<2200;i++){const v=80+Math.random()*120|0;g.fillStyle=`rgb(${v},${v},${v})`;g.fillRect(Math.random()*W,Math.random()*H,3,2)}
+    g.fillStyle='rgba(0,0,0,.65)';g.fillRect(W/2-250,H/2-50,500,100);
+    g.fillStyle='#FF8A8A';g.font='600 34px JetBrains Mono, monospace';g.textAlign='center';
+    g.fillText('SEM SINAL',W/2,H/2-2);
+    g.font='400 20px JetBrains Mono, monospace';g.fillStyle='#E7EFF8';
+    g.fillText(S.returning?'retorno automático em andamento':CFG.autoReturn?'retorno automático em 5 s':'retorno automático desligado',W/2,H/2+30);
+    g.textAlign='left';return;
+  }
+  const bright=CFG.light?1:.38;
+  g.fillStyle='#03100A';g.fillRect(0,0,W,H);
+  const vx=W/2+S.pan*60,vy=H*(S.env==='vertical'?.5:.46);
+  const ph=((S.pos*.9)%1+1)%1;
+  for(let k=16;k>=0;k--){
+    const z=k-ph;if(z<.15)continue;
+    const s=1/(.32*z+.28);
+    const rx=W*.23*s,ry=H*(S.env==='vertical'?.25:.25)*s;
+    const a=clamp(1.2/(.4*z+.6),.05,1)*bright;
+    g.beginPath();g.ellipse(vx,vy,rx,ry,0,0,Math.PI*2);
+    g.fillStyle=`rgba(8,50,34,${(.12*a).toFixed(3)})`;g.fill();
+    g.strokeStyle=`rgba(90,255,170,${(a*.55).toFixed(3)})`;g.lineWidth=Math.max(1,3*s);g.stroke();
+  }
+  if(S.env==='vertical'){
+    g.strokeStyle=`rgba(90,255,170,${.25*bright})`;g.lineWidth=2;
+    for(let i=0;i<8;i++){const an=i/8*Math.PI*2;g.beginPath();g.moveTo(vx+Math.cos(an)*14,vy+Math.sin(an)*10);g.lineTo(vx+Math.cos(an)*W*.4,vy+Math.sin(an)*H*.46);g.stroke()}
+  }
+  // água
+  const wf=clamp(S.water/100,0,1)*.4,wy=H*(1-wf);
+  const gr=g.createLinearGradient(0,wy,0,H);gr.addColorStop(0,`rgba(70,160,190,${.45*bright})`);gr.addColorStop(1,`rgba(20,70,90,${.7*bright})`);
+  g.fillStyle=gr;g.beginPath();g.moveTo(0,H);
+  for(let x=0;x<=W;x+=20)g.lineTo(x,wy+Math.sin(x/60+ts/500)*3);
+  g.lineTo(W,H);g.closePath();g.fill();
+  // obstáculo
+  if(S.obstacle){
+    const d=S.obsPos-S.pos;
+    if(d>-.4){
+      const s=1/(.32*Math.max(d,.12)+.28);
+      const w=W*.16*s,h=H*.14*s,fy=vy+H*.2*s;
+      const x=vx-w/2,y=Math.min(fy-h,H-h*.3);
+      g.fillStyle='rgba(28,18,8,.92)';g.fillRect(x,y,w,h);
+      g.strokeStyle='#F7941D';g.lineWidth=3;g.strokeRect(x,y,w,h);
+      g.save();g.beginPath();g.rect(x,y,w,h);g.clip();
+      g.strokeStyle='rgba(247,148,29,.6)';g.lineWidth=5;
+      for(let i=-h;i<w+h;i+=26){g.beginPath();g.moveTo(x+i,y+h);g.lineTo(x+i+h,y);g.stroke()}
+      g.restore();
+      g.fillStyle='#FFD08A';g.font='600 20px JetBrains Mono, monospace';g.textAlign='center';
+      g.fillText('OBSTÁCULO '+f1(Math.max(d,0))+' m',vx,Math.max(30,y-10));g.textAlign='left';
+    }
+  }
+  // névoa de gás
+  const hz=clamp(S.lelShown/45,0,.45);
+  if(hz>.02){
+    g.fillStyle=`rgba(247,148,29,${(hz*.55).toFixed(3)})`;g.fillRect(0,0,W,H);
+    for(let i=0;i<30;i++){g.fillStyle=`rgba(255,200,120,${(hz*.25).toFixed(3)})`;g.beginPath();g.arc(Math.random()*W,Math.random()*H,10+Math.random()*30,0,7);g.fill()}
+  }
+  const vg=g.createRadialGradient(W/2,H/2,H*.25,W/2,H/2,H*.85);vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,0,0,.7)');
+  g.fillStyle=vg;g.fillRect(0,0,W,H);
+  if(!CFG.light){g.fillStyle='rgba(0,0,0,.35)';g.fillRect(0,0,W,H)}
+  g.fillStyle='rgba(0,0,0,.14)';for(let y=0;y<H;y+=4)g.fillRect(0,y,W,1);
+  for(let i=0;i<140;i++){g.fillStyle=`rgba(180,255,210,${(.04+Math.random()*.08).toFixed(3)})`;g.fillRect(Math.random()*W,Math.random()*H,2,1)}
+  // HUD
+  g.font='500 20px JetBrains Mono, monospace';g.fillStyle='rgba(210,255,230,.95)';
+  if(Math.floor(ts/600)%2===0){g.fillStyle='#FF6B6B';g.beginPath();g.arc(34,36,7,0,7);g.fill()}
+  g.fillStyle='rgba(210,255,230,.95)';g.fillText('REC',50,43);
+  g.textAlign='right';g.fillText(fmtT(S.t),W-24,43);
+  g.textAlign='left';g.fillText((S.env==='vertical'?'PROF ':'DIST ')+f1(S.pos)+' m',24,H-26);
+  g.textAlign='right';g.fillText('LUZ '+(CFG.light?'ON':'OFF')+' · '+(S.mode==='radio'?'RÁDIO':'CABO'),W-24,H-26);g.textAlign='left';
+  if(S.power==='warm'){g.fillStyle='#F6C445';g.textAlign='center';g.fillText('AQUECENDO SENSORES',W/2,H-70);g.textAlign='left'}
+  g.strokeStyle='rgba(210,255,230,.5)';g.lineWidth=1.5;
+  g.beginPath();g.moveTo(W/2-18,H/2);g.lineTo(W/2+18,H/2);g.moveTo(W/2,H/2-18);g.lineTo(W/2,H/2+18);g.stroke();
+}
+
+/* ============ desenho: gráfico ============ */
+const ch=$('#chart'),cx=ch.getContext('2d');
+function drawChart(){
+  const W=900,H=250,g=cx,L=44,R=48,T=30,B=28;
+  g.clearRect(0,0,W,H);
+  const fg=cv('--fg'),mu=cv('--muted'),ln=cv('--line'),ac=cv('--accent'),inf=cv('--info');
+  g.font='12px JetBrains Mono, monospace';g.textBaseline='middle';
+  const pw=W-L-R,ph=H-T-B;
+  for(let i=0;i<=4;i++){
+    const y=T+ph*i/4;g.strokeStyle=ln;g.lineWidth=1;g.beginPath();g.moveTo(L,y);g.lineTo(W-R,y);g.stroke();
+    g.fillStyle=mu;g.textAlign='right';g.fillText(String(50-i*12.5).replace('.',','),L-8,y);
+    g.textAlign='left';g.fillText(String(200-i*50),W-R+8,y);
+  }
+  g.textAlign='center';
+  [-60,-45,-30,-15,0].forEach(s=>{const x=L+pw*(s+60)/60;g.fillStyle=mu;g.fillText(s===0?'agora':s+' s',x,H-10)});
+  const yl=v=>T+ph*(1-clamp(v,0,50)/50),yc=v=>T+ph*(1-clamp(v,0,200)/200);
+  const dash=(y,c)=>{g.setLineDash([6,5]);g.strokeStyle=c;g.lineWidth=1.5;g.beginPath();g.moveTo(L,y);g.lineTo(W-R,y);g.stroke();g.setLineDash([])};
+  dash(yl(CFG.thr.lel),ac);dash(yc(CFG.thr.co),inf);
+  const xs=t=>L+pw*(1-(S.t-t)/60);
+  const line=(key,fy,c)=>{
+    if(S.hist.length<2)return;
+    g.strokeStyle=c;g.lineWidth=2.2;g.lineJoin='round';g.beginPath();
+    S.hist.forEach((p,i)=>{const x=xs(p.t),y=fy(p[key]);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();
+    const p=S.hist[S.hist.length-1];g.fillStyle=c;g.beginPath();g.arc(xs(p.t),fy(p[key]),4.5,0,7);g.fill();
+  };
+  line('lel',yl,ac);line('co',yc,inf);
+  g.fillStyle=mu;g.textAlign='left';g.fillText('% LIE',4,10);g.textAlign='right';g.fillText('ppm',W-4,10);
+}
+
+/* ============ desenho: mapa ============ */
+const mp=$('#map'),mg=mp.getContext('2d');
+function drawMap(){
+  const W=700,H=250,g=mg;g.clearRect(0,0,W,H);
+  const max=SCALE(),vert=S.env==='vertical';
+  const ln=cv('--line'),mu=cv('--muted'),good=cv('--good'),warn=cv('--warn'),crit=cv('--crit'),ac=cv('--accent'),fg=cv('--fg'),raised=cv('--raised');
+  const pt=m=>vert?[W/2,30+m/max*(H-60)]:[40+m/max*(W-80),H/2];
+  const col=c=>{if(!c)return null;if(c.lel>=CFG.thr.lel||c.co>=CFG.thr.co||c.h2s>=CFG.thr.h2s||c.o2<19.5)return crit;if(c.lel>=CFG.thr.lel/2||c.co>=CFG.thr.co/2||c.h2s>=CFG.thr.h2s/2||c.o2<20.5)return warn;return good};
+  g.fillStyle=raised;
+  if(vert){g.fillRect(W/2-24,30,48,H-60)}else{g.fillRect(40,H/2-24,W-80,48)}
+  for(let i=0;i<max;i++){
+    const a=pt(i),b=pt(i+1),c=col(S.trail[i]);
+    g.fillStyle=c||raised;
+    if(vert)g.fillRect(a[0]-24,a[1]+1,48,b[1]-a[1]-2);else g.fillRect(a[0]+1,a[1]-24,b[0]-a[0]-2,48);
+  }
+  g.strokeStyle=ln;g.lineWidth=1.5;
+  if(vert)g.strokeRect(W/2-24,30,48,H-60);else g.strokeRect(40,H/2-24,W-80,48);
+  g.font='12px JetBrains Mono, monospace';g.fillStyle=mu;g.textBaseline='middle';
+  const tick=vert?5:10;
+  for(let m=0;m<=max;m+=tick){const p=pt(m);
+    if(vert){g.textAlign='left';g.fillText(m+' m',W/2+36,p[1])}else{g.textAlign='center';g.fillText(m+' m',p[0],H/2+42)}}
+  g.fillStyle=ac;g.textAlign=vert?'right':'left';
+  const e=pt(0);g.fillText('boca de visita',vert?W/2-34:e[0],vert?e[1]:H/2-38);
+  const p=pt(S.pos);
+  g.fillStyle=ac;g.strokeStyle=fg;g.lineWidth=2;g.beginPath();g.arc(p[0],p[1],10,0,7);g.fill();g.stroke();
+  if(S.obstacle){const o=pt(clamp(S.obsPos,0,max));g.strokeStyle=crit;g.lineWidth=3;g.beginPath();
+    if(vert){g.moveTo(o[0]-32,o[1]);g.lineTo(o[0]+32,o[1])}else{g.moveTo(o[0],o[1]-32);g.lineTo(o[0],o[1]+32)}g.stroke()}
+}
+
+/* ============ PET ============ */
+const PF=[['org','Nome da organização'],['local','Local do espaço confinado'],['ec','Espaço confinado nº'],['work','Trabalho a ser realizado'],['sup','Supervisor de entrada'],['vig','Vigia'],['aut','Trabalhadores autorizados'],['res','Equipe de resgate']];
+const PP=[['iso','Isolamento'],['blq','Bloqueios, travamento e etiquetagem'],['pur','Purga e/ou lavagem'],['ven','Ventilação/exaustão (tipo, equipamento e tempo)'],['ilu','Iluminação geral'],['com','Procedimentos de comunicação'],['res','Procedimentos de resgate'],['mov','Proteção de movimentação vertical'],['trn','Treinamento de todos os trabalhadores, válido'],['eqp','Monitoramento contínuo de gases adequado a áreas explosivas'],['epr','Proteção respiratória autônoma ou ar mandado com cilindro de escape']];
+const P={f:{},p:{},o2:'',lel:'',co:'',time:''};
+function buildPet(){
+  $('#pet-form').innerHTML=PF.map(([k,l])=>`<div class="field"><label for="pf-${k}">${l}</label><input type="text" id="pf-${k}" data-pf="${k}"></div>`).join('');
+  $('#pet-proc').innerHTML=PP.map(([k,l])=>`<div class="proc"><span>${l}</span><div class="seg" data-pp="${k}"><button data-v="S" aria-pressed="false">S</button><button data-v="N" aria-pressed="false">N</button><button data-v="NA" aria-pressed="false">NA</button></div></div>`).join('');
+}
+function petCheck(){
+  const miss=[];
+  PF.forEach(([k,l])=>{if(!(P.f[k]||'').trim())miss.push(l)});
+  PP.forEach(([k,l])=>{if(!P.p[k])miss.push(l);else if(P.p[k]==='N')miss.push(l+' (marcado "não")')});
+  const o2=parseFloat(P.o2),lel=parseFloat(P.lel),co=parseFloat(P.co);
+  if(isNaN(o2))miss.push('Oxigênio não informado');else if(o2<=19.5||o2>=23)miss.push(`Oxigênio fora de 19,5% a 23,0% (${f1(o2)}%)`);
+  if(isNaN(lel))miss.push('Inflamáveis não informados');else if(lel>=10)miss.push(`Inflamáveis em ${f1(lel)}% LIE, acima de 10%`);
+  if(isNaN(co))miss.push('CO não informado');
+  if(!(P.time||'').trim())miss.push('Horário do teste');
+  return miss;
+}
+function renderPet(){
+  const miss=petCheck();
+  const v=$('#pet-verdict');
+  v.className='verdict '+(miss.length?'crit':'');
+  v.innerHTML=miss.length
+   ?`<span class="kicker">Anexo II da NR-33</span><h3>Entrada proibida</h3><ul>${miss.slice(0,7).map(m=>`<li>${esc(m)}</li>`).join('')}${miss.length>7?`<li>e mais ${miss.length-7} pendências</li>`:''}</ul><small>A entrada deve ser proibida se algum campo estiver em branco ou marcado "não".</small>`
+   :`<span class="kicker">Anexo II da NR-33</span><h3>Pronta para assinatura</h3><small>Todos os campos foram preenchidos e as leituras atendem aos critérios do modelo. A PET só vale depois de emitida e assinada pelo supervisor de entrada.</small>`;
+  const L=[];
+  L.push('PERMISSÃO DE ENTRADA E TRABALHO (RASCUNHO)','Modelo de referência: NR-33, Anexo II','');
+  PF.forEach(([k,l])=>L.push(l+': '+(P.f[k]||'________')));
+  L.push('','PROCEDIMENTOS ANTES DA ENTRADA');
+  PP.forEach(([k,l])=>L.push(`[${(P.p[k]||'  ').padEnd(2)}] ${l}`));
+  L.push('','TESTE DA ATMOSFERA'+(P.time?' às '+P.time:''));
+  L.push('Oxigênio: '+(P.o2!==''?P.o2+' % O2':'________'));
+  L.push('Inflamáveis: '+(P.lel!==''?P.lel+' % LIE':'________'));
+  L.push('CO: '+(P.co!==''?P.co+' ppm':'________'));
+  L.push('','Situação: '+(miss.length?'ENTRADA PROIBIDA ('+miss.length+' pendências)':'pronta para assinatura do supervisor'));
+  L.push('Assinatura do supervisor de entrada: ____________________');
+  $('#pet-paper').textContent=L.join('\n');
+  $$('#pet-proc .seg').forEach(s=>$$('button',s).forEach(b=>b.setAttribute('aria-pressed',String(P.p[s.dataset.pp]===b.dataset.v))));
+}
+function petSample(){
+  Object.assign(P.f,{org:'[organização] (exemplo)',local:'Galeria 3, poço de visita PV-014',ec:'EC-014',work:'Inspeção atmosférica e visual por robô',sup:'[nome do supervisor]',vig:'[nome do vigia]',aut:'[nomes]',res:'[equipe de resgate]'});
+  PP.forEach(([k])=>P.p[k]='S');
+  P.o2='20.9';P.lel='0.5';P.co='3';P.time='08:50';
+  syncPet();
+}
+function syncPet(){
+  PF.forEach(([k])=>{$('#pf-'+k).value=P.f[k]||''});
+  $('#p-o2').value=P.o2;$('#p-lel').value=P.lel;$('#p-co').value=P.co;$('#p-time').value=P.time;
+  renderPet();
+}
+
+/* ============ roteiro de bancada ============ */
+const BENCH=[
+ ['Auto-zero em ar limpo antes da jornada','NBR 16577, 6.2.5'],
+ ['Teste de resposta do MQ-2 com gás de teste','NBR 16577, 6.2.6'],
+ ['Teste de resposta do MQ-7 com gás de teste','NBR 16577, 6.2.6'],
+ ['Tempo de resposta dos sensores medido e anotado','Ensaio do projeto'],
+ ['Leituras comparadas com um multigás calibrado','Ensaio do projeto'],
+ ['Alcance do rádio em galeria horizontal (anotar metros)','Visita SABESP, perguntas 2 e 6'],
+ ['Perda de sinal em acesso vertical: retorno automático','Visita SABESP, pergunta 9'],
+ ['Cabo umbilical: içamento e recolhimento com carga','Documento do projeto'],
+ ['Vídeo legível com pouca luz e névoa','Visita SABESP, pergunta 6'],
+ ['Mobilidade em lama, água, degraus e detritos','Visita SABESP, pergunta 4'],
+ ['Autonomia da bateria em operação contínua (anotar minutos)','Ensaio do projeto'],
+ ['Alarmes sonoro e visual simultâneos no painel','NR-33, 33.5.15.4']
+];
+let BS=store.get('za-bench',{});
+function renderBench(){
+  $('#bench').innerHTML='<tr><th>Teste</th><th>Referência</th><th>Resultado</th><th>Observação</th></tr>'+BENCH.map((b,i)=>{
+    const s=BS[i]||{};
+    return `<tr><td>${b[0]}</td><td class="muted">${b[1]}</td><td><div class="seg" data-bi="${i}"><button data-v="ok" aria-pressed="${s.r==='ok'}">Aprovado</button><button data-v="no" aria-pressed="${s.r==='no'}">Reprovado</button><button data-v="na" aria-pressed="${s.r==='na'}">N/A</button></div></td><td><input type="text" data-bn="${i}" value="${esc(s.n||'')}" aria-label="Observação do teste ${i+1}" style="min-width:140px"></td></tr>`;
+  }).join('');
+  const v=Object.values(BS),ok=v.filter(x=>x.r==='ok').length,no=v.filter(x=>x.r==='no').length,na=v.filter(x=>x.r==='na').length;
+  $('#bench-sum').innerHTML=`<span class="pill good">${ok} aprovados</span><span class="pill crit">${no} reprovados</span><span class="pill">${na} N/A</span><span class="pill warn">${BENCH.length-ok-no-na} pendentes</span>`;
+}
+
+/* ============ eventos de UI ============ */
+function setTab(t){
+  if(!['proposta','operacao','testes','pet','apr','projeto','arquitetura'].includes(t))t='proposta';
+  $$('.tab').forEach(s=>s.hidden=s.id!=='tab-'+t);
+  $$('nav.tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===t)));
+  curTab=t;
+  const fb=$('#fab');if(fb)fb.hidden=t==='proposta';
+}
+$$('nav.tabs button').forEach(b=>b.addEventListener('click',()=>{location.hash=b.dataset.tab}));
+addEventListener('hashchange',()=>setTab(location.hash.slice(1)));
+
+$('#seg-mode').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S.mode=CFG.mode=b.dataset.v;syncCtl();log('info','Enlace: '+(S.mode==='radio'?'rádio':'cabo umbilical'))});
+$('#seg-env').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S.env=CFG.env=b.dataset.v;S.pos=Math.min(S.pos,SCALE());S.trail=[];syncCtl();log('info','Acesso: '+(S.env==='vertical'?'vertical (carretilha)':'horizontal (galeria)'))});
+$('#seg-auto').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;CFG.autoReturn=b.dataset.v==='1';syncCtl()});
+$('#seg-warp').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;CFG.warp=+b.dataset.v;syncCtl()});
+$('#spd').addEventListener('input',e=>{CFG.speed=+e.target.value;$('#spd-v').textContent=f1(CFG.speed)+' m/s'});
+$('#b-light').addEventListener('click',()=>{CFG.light=!CFG.light;syncCtl()});
+$('#b-ret').addEventListener('click',()=>{if(S.pos>0){S.returning=true;S.estop=false;log('info','Retorno manual iniciado');syncCtl()}});
+$('#b-stop').addEventListener('click',()=>{S.estop=!S.estop;if(S.estop){S.returning=false;S.autodrive=0;log('crit','Parada de emergência acionada')}else log('ok','Parada liberada');syncCtl()});
+$('#thr-lel').addEventListener('change',e=>{CFG.thr.lel=clamp(+e.target.value||10,1,50)});
+$('#thr-co').addEventListener('change',e=>{CFG.thr.co=clamp(+e.target.value||39,5,200)});
+$('#thr-h2s').addEventListener('change',e=>{CFG.thr.h2s=clamp(+e.target.value||8,1,50)});
+$('#seg-p2').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;CFG.phase2=b.dataset.v==='1';syncCtl();log('info','Multigás completo (fase 2, simulado): '+(CFG.phase2?'ligado':'desligado'))});
+$('#thr-w').addEventListener('change',e=>{CFG.thr.water=clamp(+e.target.value||30,5,100)});
+$('#log-clear').addEventListener('click',()=>{LOG=[];renderLog()});
+$('#pre').addEventListener('click',e=>{const b=e.target.closest('[data-pre]');if(b)preAction(b.dataset.pre)});
+$('#snd').addEventListener('click',e=>{sound=!sound;e.currentTarget.setAttribute('aria-pressed',String(sound));e.currentTarget.textContent='Som: '+(sound?'ligado':'desligado');if(sound)beep()});
+const effTheme=()=>{const a=document.documentElement.getAttribute('data-theme');if(a==='dark'||a==='light')return a;return matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'};
+function applyTheme(t,save){
+  if(t){document.documentElement.setAttribute('data-theme',t);if(save)try{localStorage.setItem('za-theme',t)}catch(e){}}
+  const cur=effTheme();
+  $('#theme').textContent=cur==='dark'?'☾ Modo escuro':'☀ Modo claro';
+  $('#theme').setAttribute('aria-pressed',String(cur==='dark'));
+}
+try{const t=localStorage.getItem('za-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}
+$('#theme').addEventListener('click',()=>{applyTheme(effTheme()==='dark'?'light':'dark',true)});
+applyTheme();
+
+// direção
+function setMove(d){S.move=d}
+$('#pad').addEventListener('pointerdown',e=>{const b=e.target.closest('button');if(!b||S.power==='off')return;b.classList.add('on');b.setPointerCapture&&b.setPointerCapture(e.pointerId);const d=b.dataset.d;
+  if(d==='f')setMove(1);else if(d==='b')setMove(-1);else S.pan=d==='l'?-1:1;});
+const pu=e=>{const b=e.target.closest&&e.target.closest('button');$$('#pad button').forEach(x=>x.classList.remove('on'));setMove(0)};
+$('#pad').addEventListener('pointerup',pu);$('#pad').addEventListener('pointercancel',pu);$('#pad').addEventListener('lostpointercapture',pu);
+addEventListener('keydown',e=>{
+  if(/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)||curTab!=='operacao'||S.power==='off')return;
+  const k=e.key.toLowerCase();
+  if(k==='arrowup'||k==='w'){setMove(1);e.preventDefault()}
+  else if(k==='arrowdown'||k==='s'){setMove(-1);e.preventDefault()}
+  else if(k==='arrowleft'||k==='a'){S.pan=-1;e.preventDefault()}
+  else if(k==='arrowright'||k==='d'){S.pan=1;e.preventDefault()}
+  else if(e.key===' '){$('#b-stop').click();e.preventDefault()}
+});
+addEventListener('keyup',e=>{const k=e.key.toLowerCase();if(['arrowup','arrowdown','w','s'].includes(k))setMove(0)});
+
+// laboratório
+$('#scn-grid').addEventListener('click',e=>{const b=e.target.closest('[data-run]');if(b){queue=[];startScenario(b.dataset.run)}});
+$('#run-all').addEventListener('click',()=>{results={};queue=SC.map(s=>s.id);$('#run-all').disabled=true;startScenario(queue.shift())});
+$('#res-reset').addEventListener('click',()=>{if(S.run)endScenario(true);queue=[];results={};$('#run-all').disabled=false;renderLab()});
+$('#bench').addEventListener('click',e=>{const b=e.target.closest('button');const s=b&&b.parentElement.dataset.bi;if(s===undefined||s===null)return;BS[s]=Object.assign(BS[s]||{},{r:BS[s]&&BS[s].r===b.dataset.v?null:b.dataset.v});store.set('za-bench',BS);renderBench()});
+$('#bench').addEventListener('input',e=>{const i=e.target.dataset.bn;if(i===undefined)return;BS[i]=Object.assign(BS[i]||{},{n:e.target.value});store.set('za-bench',BS)});
+$('#bench-reset').addEventListener('click',()=>{BS={};store.set('za-bench',BS);renderBench()});
+
+// PET
+$('#pet-form').addEventListener('input',e=>{const k=e.target.dataset.pf;if(k){P.f[k]=e.target.value;renderPet()}});
+$('#pet-proc').addEventListener('click',e=>{const b=e.target.closest('button');const k=b&&b.parentElement.dataset.pp;if(!k)return;P.p[k]=P.p[k]===b.dataset.v?'':b.dataset.v;renderPet()});
+[['p-o2','o2'],['p-lel','lel'],['p-co','co'],['p-time','time']].forEach(([id,k])=>$('#'+id).addEventListener('input',e=>{P[k]=e.target.value;renderPet()}));
+$('#pet-import').addEventListener('click',()=>{
+  P.lel=f1(S.lelShown).replace(',','.');P.co=String(Math.round(S.coShown));
+  if(CFG.phase2)P.o2=f1(S.o2Shown).replace(',','.');
+  const d=new Date();P.time=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+  syncPet();
+  $('#p-note').textContent=S.link?'Leituras importadas do robô às '+P.time+'. '+(CFG.phase2?'O₂ importado do sensor simulado da fase 2.':'O oxigênio continua manual: o protótipo não mede O₂.'):'Atenção: sem enlace, as leituras importadas são as últimas recebidas.';
+  toast('Leituras importadas do robô');
+});
+$('#pet-sample').addEventListener('click',petSample);
+$('#pet-clear').addEventListener('click',()=>{P.f={};P.p={};P.o2=P.lel=P.co=P.time='';syncPet()});
+$('#pet-copy').addEventListener('click',()=>{
+  const txt=$('#pet-paper').textContent;
+  const fb=()=>{const r=document.createRange();r.selectNodeContents($('#pet-paper'));const s=getSelection();s.removeAllRanges();s.addRange(r);toast('Texto selecionado. Use Ctrl+C para copiar.')};
+  try{navigator.clipboard.writeText(txt).then(()=>toast('Texto copiado'),fb)}catch(e){fb()}
+});
+
+/* ============ decisão do supervisor ============ */
+function renderDecision(){
+  const sup=CFG.role==='supervisor';
+  $('#dec-ok').disabled=!sup||VLVL>0;
+  $('#dec-no').disabled=!sup;
+}
+$('#role').addEventListener('change',e=>{CFG.role=e.target.value;renderDecision();log('info','Perfil ativo: '+e.target.selectedOptions[0].text)});
+function decide(ok){
+  const d=new Date(),hh=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+  const txt=`${hh} (${fmtT(S.t)}): ${ok?'autorização registrada':'entrada negada'} · LIE ${f1(S.lelShown)}% · CO ${f0(S.coShown)} ppm${CFG.phase2?` · O₂ ${f1(S.o2Shown)}% · H₂S ${f1(S.h2sShown)} ppm`:''}`;
+  DEC.push(txt);
+  $('#dec-last').textContent='Última decisão: '+txt+'. A PET oficial continua sendo emitida e assinada pelo supervisor.';
+  log(ok?'ok':'warn','Supervisor registrou: '+(ok?'autorização de entrada':'entrada negada'));
+}
+$('#dec-ok').addEventListener('click',()=>decide(true));
+$('#dec-no').addEventListener('click',()=>decide(false));
+
+/* ============ relatório da missão ============ */
+const AN={lel:'Inflamáveis',co:'CO',o2:'O₂',h2s:'H₂S',link:'Enlace',battery:'Bateria',obstacle:'Obstáculo',water:'Nível de água',sensor:'Sensor'};
+function repText(){
+  const d=M.start,hh=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+  const pre=k=>S.pre[k]===null?'pendente':S.pre[k]<0?'falhou':'ok';
+  const al=Object.entries(M.alarms).map(([k,n])=>`${AN[k]||k} ×${n}`).join(', ')||'nenhum';
+  const L=['RELATÓRIO DA MISSÃO (SIMULADO)','Início: '+hh+' · Duração: '+fmtT(S.t),
+   'Acesso: '+(S.env==='vertical'?'vertical':'horizontal')+' · Enlace: '+(S.mode==='radio'?'rádio':'cabo umbilical'),
+   `Pré-missão: auto-zero ${pre('zero')}, MQ-2 ${pre('mq2')}, MQ-7 ${pre('mq7')}`,
+   `Alcance máximo: ${f1(M.maxPos)} m`,
+   `Leituras máximas: LIE ${f1(M.maxLel)}% · CO ${f0(M.maxCo)} ppm`+(CFG.phase2?` · H₂S ${f1(M.maxH2s)} ppm · O₂ mín. ${M.minO2===null?'—':f1(M.minO2)}%`:' · O₂ e H₂S não medidos'),
+   'Alarmes: '+al,'','Decisões do supervisor:'];
+  if(DEC.length)DEC.forEach(x=>L.push('- '+x));else L.push('- nenhuma registrada');
+  L.push('','Relatório gerado em simulação. Não substitui a PET nem o registro oficial.');
+  return L.join('\n');
+}
+let repSig='';
+function renderRep(){const t=repText();if(t!==repSig){repSig=t;$('#rep-paper').textContent=t}}
+$('#rep-new').addEventListener('click',()=>{resetM();DEC=[];$('#dec-last').textContent='Decisões zeradas para a nova missão.';renderRep()});
+$('#rep-copy').addEventListener('click',()=>{
+  const fb=()=>{const r=document.createRange();r.selectNodeContents($('#rep-paper'));const s=getSelection();s.removeAllRanges();s.addRange(r);toast('Texto selecionado. Use Ctrl+C para copiar.')};
+  try{navigator.clipboard.writeText($('#rep-paper').textContent).then(()=>toast('Relatório copiado'),fb)}catch(e){fb()}
+});
+
+/* ============ APR do robô ============ */
+const APR0=[
+ {h:'Faísca ou calor do robô em atmosfera explosiva',c:'Motor, bateria ou eletrônica sem proteção',e:'Ignição de gás inflamável: incêndio ou explosão',m:'Invólucro intrinsecamente seguro e certificação; sem uso em área classificada até certificar',t:'Engenharia',r:'NR-33, 33.5.15.4 e 33.5.17.1; NBR 16577, 6.2.1.2',pi:4,si:5,pr:2,sr:5},
+ {h:'Cabo umbilical preso ou enroscado',c:'Obstáculos, curvas e detritos no percurso',e:'Robô preso e tentativa de recuperação manual',m:'Monitorar e limitar a tensão do cabo; recuperar pelo cabo, sem entrada de pessoas',t:'Engenharia',r:'Documento de Visita; NR-33, 33.5.20',pi:3,si:3,pr:2,sr:2},
+ {h:'Perda de sinal de rádio em acesso vertical',c:'Atenuação do sinal com a profundidade',e:'Perda de comando e de leituras',m:'Cabo umbilical em acesso vertical e retorno automático após 5 s sem enlace',t:'Engenharia',r:'Documento de Visita',pi:4,si:3,pr:2,sr:2},
+ {h:'Leitura falsa por sensor com falha ou sem calibração',c:'Deriva, umidade, sensor travado, sem auto-zero',e:'Atmosfera perigosa lida como normal',m:'Auto-zero e teste de resposta na jornada; detecção de sensor sem variação; calibração por laboratório acreditado; comparação com multigás',t:'Administrativa',r:'NR-33, 33.5.15.5 e 33.5.15.6; NBR 16577, 6.2.5 e 6.2.6',pi:4,si:5,pr:2,sr:5},
+ {h:'Falsa segurança por não medir O₂ e H₂S',c:'Protótipo atual mede só LIE e CO',e:'Entrada indevida em atmosfera asfixiante ou tóxica',m:'Semáforo nunca indica liberação; confirmar com multigás certificado; decisão do supervisor; sensores de O₂ e H₂S na fase 2',t:'Administrativa',r:'NR-33, 33.3.3 e 33.5.15.2; NBR 16577, 6.2.1.3',pi:4,si:5,pr:2,sr:5},
+ {h:'Bateria esgotada dentro do espaço',c:'Autonomia insuficiente ou consumo alto',e:'Robô parado e necessidade de recuperação',m:'Alerta abaixo de 30% e retorno automático abaixo de 15%',t:'Engenharia',r:'Cenário "Bateria crítica"',pi:3,si:3,pr:2,sr:2},
+ {h:'Água, lama ou detritos danificam o robô',c:'Piso com lama, degraus e nível de água alto',e:'Robô imobilizado ou eletrônica danificada',m:'Câmera e alerta de nível de água; parada automática ao obstáculo; vedação dos módulos; teste de bancada',t:'Engenharia',r:'Visita SABESP, perguntas 4 e 9',pi:4,si:3,pr:3,sr:2},
+ {h:'Exposição da equipe ao recuperar o robô',c:'Robô preso em atmosfera perigosa',e:'Resgatista entra sem avaliação',m:'Recuperação pelo cabo, sem entrada; plano de resgate e simulado anual',t:'Administrativa',r:'NR-33, 33.5.20 e 33.3.6',pi:2,si:5,pr:1,sr:5},
+ {h:'Entrada sem PET ou sem vigia por confiança no robô',c:'Cultura de "o robô já viu"',e:'Acidente fatal por descumprimento dos requisitos',m:'Robô é apoio e não substitui PET, supervisor e vigia; treinamento de todos',t:'Administrativa',r:'NR-33, 33.5.5 e 33.7.1',pi:3,si:5,pr:2,sr:5}
+];
+let AS=store.get('za-apr',{});
+const lvl=n=>n>=15?['Crítico','crit']:n>=10?['Alto','warn']:n>=5?['Moderado','info']:['Baixo','good'];
+function sel(i,k,v){return `<select class="sel" data-ai="${i}" data-ak="${k}" aria-label="${k==='pi'||k==='pr'?'Probabilidade':'Severidade'}" style="width:60px">${[1,2,3,4,5].map(n=>`<option ${n===v?'selected':''}>${n}</option>`).join('')}</select>`}
+function aprRow(a,i){
+  const g=k=>+((AS[i]||{})[k]??a[k]);
+  const ri=g('pi')*g('si'),rr=g('pr')*g('sr'),li=lvl(ri),lr=lvl(rr);
+  return `<tr><td><b>${a.h}</b><div class="muted" style="font-size:12px">${a.c}</div></td><td>${a.e}</td>
+   <td>${sel(i,'pi',g('pi'))} × ${sel(i,'si',g('si'))}<div style="margin-top:6px"><span class="pill ${li[1]}">${ri} · ${li[0]}</span></div></td>
+   <td>${a.m}<div class="muted" style="font-size:12px;margin-top:4px">${a.r}</div></td><td><span class="pill">${a.t}</span></td>
+   <td>${sel(i,'pr',g('pr'))} × ${sel(i,'sr',g('sr'))}<div style="margin-top:6px"><span class="pill ${lr[1]}">${rr} · ${lr[0]}</span></div></td></tr>`;
+}
+function renderApr(){
+  $('#apr-tbl').innerHTML='<tr><th>Perigo e causa</th><th>Consequência</th><th>Risco inicial</th><th>Medida de controle e referência</th><th>Tipo</th><th>Risco residual</th></tr>'+APR0.map(aprRow).join('');
+}
+$('#apr-tbl').addEventListener('change',e=>{const i=e.target.dataset.ai;if(i===undefined)return;AS[i]=Object.assign(AS[i]||{},{[e.target.dataset.ak]:+e.target.value});store.set('za-apr',AS);renderApr()});
+$('#apr-reset').addEventListener('click',()=>{AS={};store.set('za-apr',AS);renderApr()});
+
+/* ============ visita técnica ============ */
+const VQ=['Quais tipos de espaços confinados vocês acessam ou inspecionam na SABESP?','O acesso é predominantemente vertical (carretilha) ou horizontal?','Quais gases ou particulados são mais comuns nas APRs atuais?','O piso costuma ter lama, água, degraus ou detritos densos?','Já houve perigo difícil de identificar antes da entrada?','Quais as maiores dificuldades com visibilidade, comunicação e movimentação?','Quais dificuldades existem com os equipamentos atuais de avaliação da atmosfera?','O que acontece na prática quando um medidor identifica condição perigosa?','Que dificuldades um robô poderia enfrentar (água, lama, tubulações estreitas, perda de sinal)?','O que vocês mudariam no protótipo para torná-lo mais útil e seguro?'];
+let VS=store.get('za-visita',{});
+function renderVis(){
+  $('#vis-form').innerHTML=VQ.map((q,i)=>`<div class="field"><label for="vq-${i}"><b>${i+1}.</b> ${q}</label><textarea id="vq-${i}" data-vi="${i}" rows="3" placeholder="Resposta da visita">${esc(VS[i]||'')}</textarea></div>`).join('')+
+   `<div class="field" style="grid-column:1/-1"><label for="vq-x"><b>Mudanças no protótipo geradas pela visita</b></label><textarea id="vq-x" data-vi="x" rows="3" placeholder="Ex.: troca do modo de enlace, vedação, tamanho do robô">${esc(VS.x||'')}</textarea></div>`;
+  visSum();
+}
+function visSum(){const n=VQ.filter((_,i)=>(VS[i]||'').trim()).length;$('#vis-sum').innerHTML=`<span class="pill ${n===10?'good':'warn'}">${n} de 10 respondidas</span>`}
+$('#vis-form').addEventListener('input',e=>{const i=e.target.dataset.vi;if(i===undefined)return;VS[i]=e.target.value;store.set('za-visita',VS);visSum()});
+
+/* ============ liga/desliga e reinício ============ */
+function setPower(on){
+  if(on&&S.power==='off'){
+    S.power='warm';S.warmEnd=S.t+8;S.move=0;S.estop=false;S.returning=false;
+    S.pre={zero:null,mq2:null,mq7:null,running:null};
+    log('info','Robô ligado: aquecendo os sensores MQ (simulado)');
+  }else if(!on&&S.power!=='off'){
+    if(S.run){endScenario(true);queue=[];$('#run-all').disabled=false;renderLab()}
+    S.power='off';S.move=0;S.returning=false;S.autodrive=0;S.pre.running=null;S.bumpOn.lel=S.bumpOn.co=false;
+    log('warn','Robô desligado');
+  }
+  syncCtl();
+}
+$('#pwr').addEventListener('click',()=>setPower(S.power==='off'));
+function resetSim(){
+  if(S.run)endScenario(true);
+  queue=[];$('#run-all').disabled=false;
+  S=newState();resetM();DEC=[];LOG=[];
+  $('#dec-last').textContent='Só o supervisor de entrada registra a decisão (NR-33, 33.3.3). A autorização fica bloqueada enquanto houver alarme ou atenção.';
+  log('info','Simulação reiniciada');
+  syncCtl();renderLab();
+}
+$('#b-reset').addEventListener('click',resetSim);
+
+/* ============ laço principal ============ */
+function tick(){
+  for(let i=0;i<CFG.warp;i++)step(.25);
+  renderTop();renderGases();renderTelem();renderPre();verdict();renderLive();renderRep();
+  renderLab();updateProg();
+  drawChart();drawMap();
+  const d=new Date();$('#t-clock').textContent=d.toLocaleTimeString('pt-BR');
+}
+setInterval(tick,250);
+function frame(ts){if(curTab==='operacao'&&!document.hidden)drawCam(ts);requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+
+/* ============ proposta ============ */
+const CONTATO={whatsapp:'',email:''}; // preencha: whatsapp só com dígitos, ex.: 5511999999999
+function roi(){
+  const v={};const MAXR={red:100};
+  $$('#roi-in input').forEach(i=>{const n=Math.min(MAXR[i.dataset.r]??1e9,Math.max(0,+i.value||0));v[i.dataset.r]=n;if(i.dataset.fix&&String(n)!==i.value){i.value=n}});
+  const exp=v.ent*12*v.pes, horas=v.ent*12*(v.min/60)*(v.red/100)*v.pes, eco=horas*v.hr;
+  const pb=eco>0?v.inv/(eco/12):null;
+  $('#roi-out').innerHTML=[[f0(exp),'exposições no primeiro acesso a cada ano que passam a ser do robô'],[f0(horas)+' h','horas-pessoa liberadas por ano'],['R$ '+f0(eco),'economia anual de tempo da equipe'],[pb===null?'—':f1(pb)+' meses','tempo para o investimento se pagar']].map(([a,b])=>`<div><b>${a}</b><span>${b}</span></div>`).join('');
+}
+$$('#roi-in input').forEach(i=>{i.addEventListener('input',roi);i.addEventListener('change',()=>{i.dataset.fix=1;roi();delete i.dataset.fix})});roi();
+function leadMsg(){
+  const g=id=>$('#'+id).value.trim()||'não informado';
+  return `Olá! Sou ${g('l-nome')} (${g('l-emp')}) e gostaria de conversar sobre o Zero Acidente.\nContato: ${g('l-ctt')} (prefiro ${$('#l-via').value})\nMelhor horário: ${g('l-hor')}\nPreocupação principal: ${g('l-obs')}`;
+}
+$$('#lead-f input,#lead-f textarea,#lead-f select').forEach(el=>{const d=store.get('za-lead',{});if(d[el.id])el.value=d[el.id];el.addEventListener('input',()=>{const d=store.get('za-lead',{});d[el.id]=el.value;store.set('za-lead',d)})});
+
+function copyText(txt){
+  const out=$('#l-out');out.value=txt;out.hidden=false;
+  const manual=()=>{out.focus();out.select();$('#l-note').textContent='Não foi possível copiar sozinho. A mensagem está selecionada: use Ctrl+C (ou toque e segure) para copiar.';toast('Copie a mensagem selecionada')};
+  try{
+    if(!navigator.clipboard||!navigator.clipboard.writeText){manual();return}
+    navigator.clipboard.writeText(txt).then(()=>{$('#l-note').textContent='Mensagem copiada. Nada é enviado automaticamente: cole no WhatsApp, e-mail ou envie à equipe.';toast('Mensagem copiada')},manual);
+  }catch(e){manual()}
+}
+function leadLink(){
+  const m=encodeURIComponent(leadMsg()),box=$('#l-link');box.textContent='';
+  let h='';
+  if(CONTATO.whatsapp)h='https://wa.me/'+CONTATO.whatsapp+'?text='+m;
+  else if(CONTATO.email)h='mailto:'+CONTATO.email+'?subject='+encodeURIComponent('Quero conhecer o Zero Acidente')+'&body='+m;
+  if(h){const a=document.createElement('a');a.href=h;a.target='_blank';a.rel='noopener';a.textContent=CONTATO.whatsapp?'Abrir conversa no WhatsApp':'Abrir e-mail';box.appendChild(a)}
+}
+$('#l-send').addEventListener('click',()=>{
+  if(!$('#l-nome').value.trim()||!$('#l-ctt').value.trim()){toast('Conte pelo menos seu nome e como falar com você');return}
+  copyText(leadMsg());leadLink();
+});
+function goLead(e){e.preventDefault();location.hash='proposta';setTimeout(()=>$('#lead').scrollIntoView({behavior:'smooth',block:'center'}),50)}
+$('#go-lead').addEventListener('click',goLead);$('#fab').addEventListener('click',goLead);
+
+/* ============ início ============ */
+buildPet();renderPet();renderBench();renderLab();renderApr();renderVis();renderDecision();syncCtl();renderLog();
+log('info','Central iniciada. Pré-missão concluída (exemplo).');
+setTab(location.hash.slice(1));
+tick();
+})();
+</script>
+
+
